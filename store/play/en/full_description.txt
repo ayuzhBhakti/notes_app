@@ -1,0 +1,37 @@
+Planning to build a house? Enter your plot size and see a first floor plan, with room sizes, and an estimate of what it could cost to build.
+
+Ghar AI is made for families building their own home in India. You do not need drawing skills or technical words. Fill in a short form, and talk to your engineer or contractor with a clear starting point in hand.
+
+HOW IT WORKS
+1. Enter your pincode and the width and depth of your plot, in feet.
+2. Choose the floors, from ground floor only up to G+3.
+3. Choose the build quality and what you are building.
+4. See your plan and your cost estimate.
+
+A FLOOR PLAN FOR YOUR PLOT
+• Drawn to your own plot size
+• Every room shown with its name and size in feet
+• Doors, stairs and the road side marked
+• A separate drawing for each floor
+• Pinch to zoom in on the details
+
+AN ESTIMATE OF THE BUILDING COST
+• One clear total, with a lower and upper range
+• Basic, standard or premium quality
+• The whole house, only the structure, or only the finishing
+• A breakdown by cement, steel, sand, bricks, labour, flooring, doors and windows, electrical, plumbing and paint
+
+KEEP AND SHARE
+• Your plans and costs are saved to your account
+• Send a plan as a picture, or a cost as text, on WhatsApp and other apps
+• Use the plan and cost screens in Hindi or English
+
+SUBSCRIPTION
+Ghar AI needs a paid subscription. It starts with a trial: ₹3 for the first 24 hours, then ₹299 every month by UPI AutoPay until you cancel. You can cancel any time in your UPI app. The current price is always shown before you pay. You can make up to 3 plans a day.
+
+PLEASE NOTE
+Plans are first sketches to help you think and discuss. They are not construction drawings and do not cover structure, soil, vastu or local building rules. Have a qualified engineer or architect check the design before you build. Costs are estimates, not quotations. The real cost depends on your location, material prices and contractor.
+
+CONTACT US
+Email: contact@spacewiretech.com
+Phone: +91 74835 33385

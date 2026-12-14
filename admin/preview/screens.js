@@ -179,9 +179,11 @@ function otp() {
 function heading(cfg) {
   const prefix = cfg.paywallTitlePrefix ? `<span class="hs w7">${esc(cfg.paywallTitlePrefix)}</span>` : "";
   const suffix = cfg.paywallTitleSuffix ? `<span class="hs w7">${esc(cfg.paywallTitleSuffix)}</span>` : "";
+  // No badge of its own: no pill, the price stands right under the title.
+  const badge = cfg.badgeText ? `<span class="pill-badge tm w7" data-part="accent">${esc(cfg.badgeText)}</span>` : "";
   return `
     <div class="pw-heading" data-part="heading">
-      ${prefix}<span class="pill-badge tm w7" data-part="accent price">${esc(cfg.badgeText)}</span>${suffix}
+      ${prefix}${badge}${suffix}
     </div>`;
 }
 
@@ -193,20 +195,21 @@ function rating(cfg, st) {
 }
 
 function media(cfg, st) {
+  // _PreviewCard's share of the screen, for the video and the picture alike.
+  const size = previewCardSize(SCREEN_W * 0.82, SCREEN_H * 0.37, cfg.videoAspectRatio);
   if (cfg.previewVideoUrl) {
-    const size = previewCardSize(SCREEN_W - 48, SCREEN_H * 0.45, cfg.videoAspectRatio);
     const poster = cfg.previewImageUrl ? `<img class="poster" src="${esc(cfg.previewImageUrl)}" alt="">` : "";
-    return `${gap(22)}
+    return `
       <div class="media vid" data-part="media" data-video="${esc(cfg.previewVideoUrl)}" data-fallback="${cfg.previewImageUrl ? 1 : 0}"
            style="width:${size.width}px;height:${size.height}px">
         ${poster}<span class="spin"></span>
         <span class="paused">${ms("play_arrow", 32)}</span>
-      </div>`;
+      </div>${gap(20)}`;
   }
   if (cfg.previewImageUrl) {
-    return `${gap(22)}<div class="media" data-part="media" style="height:180px"><img class="cover" src="${esc(cfg.previewImageUrl)}" alt="" data-err="remove"></div>`;
+    return `<div class="media" data-part="media" style="width:${size.width}px;height:${size.height}px"><img class="cover" src="${esc(cfg.previewImageUrl)}" alt="" data-err="remove"></div>${gap(20)}`;
   }
-  return st.ghost === "media" ? `${gap(22)}${ghost(st, "media", "Preview video or image appears here")}` : "";
+  return st.ghost === "media" ? `${ghost(st, "media", "Preview video or image appears here")}${gap(20)}` : "";
 }
 
 function features(cfg) {
@@ -217,12 +220,12 @@ function features(cfg) {
       ${gap(8)}
       <span class="lm">${esc(label)}</span>
     </div>`).join("");
-  return `${gap(26)}<div class="feats" data-part="features">${cols}</div>`;
+  return `${gap(20)}<div class="feats" data-part="features">${cols}</div>`;
 }
 
 function price(cfg) {
   const strike = cfg.showStrikePrice ? `<span class="tl osv strike">${esc(cfg.recurringPriceLabel)}</span><span style="width:14px"></span>` : "";
-  return `<div class="pw-price" data-part="price">${strike}<span class="dm w7 accent" data-part="accent">${esc(cfg.trialPriceLabel)}</span></div>`;
+  return `<div class="pw-price" data-part="price">${strike}<span class="pw-amount w7 accent" data-part="accent">${esc(cfg.trialPriceLabel)}</span></div>`;
 }
 
 function socialProof(cfg, st) {
@@ -243,16 +246,18 @@ function paywallBody(cfg, st) {
   return `
     <div class="pw-head">${brandHeader(cfg)}</div>
     <div class="scroll pw-scroll" data-scroll="paywall">
+      ${media(cfg, st)}
       ${heading(cfg)}
       ${subtitle}
-      ${rating(cfg, st)}
-      ${media(cfg, st)}
-      ${features(cfg)}
-      ${gap(28)}
+      ${gap(4)}
       ${price(cfg)}
-      ${gap(12)}
+      ${gap(4)}
       <div class="bsm osv center" data-part="autopay">${esc(cfg.autoPayStatement)}</div>
+      ${rating(cfg, st)}
+      ${features(cfg)}
       ${socialProof(cfg, st)}
+      ${gap(4)}
+      <div class="pw-legal bsm osv"><u>Terms of Service</u>&nbsp; • &nbsp;<u>Privacy Policy</u></div>
     </div>
     <div class="pw-bar">
       <span class="upi-pick" data-part="upi-select"><span class="tm w7 ellipsis">${esc(upiLabel)}</span>${ms("keyboard_arrow_down", 24)}</span>

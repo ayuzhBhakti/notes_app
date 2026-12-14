@@ -21,8 +21,12 @@ Deno.test("no rows gives the app's own defaults", () => {
   assertEquals(c.seedColor, "#6D28D9");
   assertEquals(c.paywallTitlePrefix, "1-Day");
   assertEquals(c.paywallTitleSuffix, "Trial");
-  assertEquals(c.badgeText, "₹3");
-  assertEquals(c.features, ["Full access", "Cancel anytime", "Secure UPI AutoPay"]);
+  assertEquals(c.badgeText, "");
+  assertEquals(c.features, [
+    "House floor plan", "Cost estimate", "Save and share", "Cancel anytime",
+  ]);
+  assertEquals(c.featureIcons, ["floor_plan", "calculator", "share", "cancel"]);
+  assertEquals(resolveConfig({ paywall_features: "Alpha" }).featureIcons, [""]);
   assertEquals(c.showStrikePrice, false);
   assertEquals(c.accentColor, null);
   assertEquals(c.ctaText, "Try Now");
@@ -52,7 +56,7 @@ Deno.test("text() keys fall back on blank, optional() keys keep blank", () => {
 
 Deno.test("a set badge replaces the trial price in the pill", () => {
   assertEquals(resolveConfig({ paywall_title_badge: "FREE" }).badgeText, "FREE");
-  assertEquals(resolveConfig({ cashfree_trial_amount: "2.5" }).badgeText, "₹2.50");
+  assertEquals(resolveConfig({ cashfree_trial_amount: "2.5" }).trialPriceLabel, "₹2.50");
 });
 
 Deno.test("urls must be https with a host", () => {

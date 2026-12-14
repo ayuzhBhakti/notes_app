@@ -343,7 +343,18 @@ void main() {
       final RemoteConfig config = read(<String, String>{});
       expect(config.videoAspectRatio, 1);
       expect(config.paywallSubtitle, isEmpty);
-      expect(config.featureIcon(0), isEmpty);
+      expect(config.features, <String>[
+        'House floor plan',
+        'Cost estimate',
+        'Save and share',
+        'Cancel anytime',
+      ]);
+      expect(config.featureIcons,
+          <String>['floor_plan', 'calculator', 'share', 'cancel']);
+      // Every one of them is an icon the app has, or it would draw a tick.
+      for (final String icon in config.featureIcons) {
+        expect(kPaywallIcons, contains(icon));
+      }
       expect(config.showStrikePrice, isFalse);
       expect(config.accentColor, isNull);
       expect(config.socialProofIcon, isEmpty);
@@ -355,6 +366,13 @@ void main() {
         '₹3 today for the first 24 hours, then ₹299 every month by UPI '
         'AutoPay. Cancel any time in your UPI app.',
       );
+    });
+
+    test("the app's own icons never land on the backend's features", () {
+      final RemoteConfig config =
+          read(<String, String>{'paywall_features': 'Alpha|Beta'});
+      expect(config.featureIcon(0), isEmpty);
+      expect(config.featureIcon(3), isEmpty);
     });
 
     test('reads the video shape in each form', () {

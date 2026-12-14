@@ -32,11 +32,17 @@ class RemoteConfig {
     this.videoAspectRatio = 1,
     this.paywallSubtitle = '',
     this.features = const <String>[
-      'Full access',
+      'House floor plan',
+      'Cost estimate',
+      'Save and share',
       'Cancel anytime',
-      'Secure UPI AutoPay',
     ],
-    this.featureIcons = const <String>[],
+    this.featureIcons = const <String>[
+      'floor_plan',
+      'calculator',
+      'share',
+      'cancel',
+    ],
     this.showStrikePrice = false,
     this.accentColor,
     this.autoPayText = '',
@@ -264,7 +270,11 @@ class RemoteConfig {
       videoAspectRatio: ratio('paywall_video_aspect_ratio', d.videoAspectRatio),
       paywallSubtitle: optional('paywall_subtitle', d.paywallSubtitle),
       features: list('paywall_features', d.features).take(4).toList(),
-      featureIcons: paired('paywall_feature_icons'),
+      // The app's own icons belong to the app's own features only.
+      featureIcons: rows.containsKey('paywall_features') ||
+              (rows['paywall_feature_icons']?.trim() ?? '').isNotEmpty
+          ? paired('paywall_feature_icons')
+          : d.featureIcons,
       showStrikePrice: flag('paywall_show_strike_price', d.showStrikePrice),
       accentColor: parseColor(rows['paywall_accent_color']),
       autoPayText: optional('paywall_autopay_text', d.autoPayText),

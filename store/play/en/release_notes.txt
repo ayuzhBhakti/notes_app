@@ -1,0 +1,7 @@
+Meet Ghar AI, a new app for planning your home.
+• Make a floor plan from your plot size
+• Estimate the building cost, with a full breakdown
+• See each floor, up to G+3
+• Save your plans and share them
+• Use it in Hindi or English
+This version replaces the earlier app. New name, new look.

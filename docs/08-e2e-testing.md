@@ -84,7 +84,7 @@ Both clear the app's data at their start and end.
 |------------|---------|------|
 | `phone_field`, `send_code_button`, `country_picker`, `login_carousel` | Mobile-number screen (`login_carousel` only when the backend sends slides) | [phone_screen.dart](../lib/screens/onboarding/phone_screen.dart) |
 | `otp_field`, `otp_verify_button`, `otp_resend_button` | Code screen. `otp_field` is the one invisible field under the six boxes | [otp_screen.dart](../lib/screens/onboarding/otp_screen.dart) |
-| `paywall_upi_selector`, `paywall_try_now_button` | Paywall bottom bar | [paywall_screen.dart](../lib/screens/onboarding/paywall_screen.dart) |
+| `paywall_upi_selector`, `paywall_try_now_button`, `paywall_terms_link`, `paywall_privacy_link` | Paywall: the bar at the foot, and the links under the feature badges | [paywall_screen.dart](../lib/screens/onboarding/paywall_screen.dart) |
 | `upi_app_<package>` | A row in the UPI app sheet | [paywall_screen.dart](../lib/screens/onboarding/paywall_screen.dart) |
 | `house_home`, `house_quota`, `house_settings_button` | The home screen, the plans-left line, and its settings button | [house_home_screen.dart](../lib/house/house_home_screen.dart) |
 | `house_pincode_field`, `house_width_field`, `house_length_field`, `house_notes_field` | The form's pincode, width, length and wishes fields | [house_home_screen.dart](../lib/house/house_home_screen.dart) |

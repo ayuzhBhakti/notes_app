@@ -19,14 +19,15 @@
 // 403 subscription_required.
 //
 // Settings, all private app_config rows: house_daily_limit (plans a user may make a day),
-// anthropic_api_key (blank: plans come from the built-in rules and change requests are refused),
-// house_ai_model (blank: the default). The rate card is the table house_rates.
+// openrouter_api_key (blank: plans come from the built-in rules and change requests are refused),
+// openrouter_model (blank: the default). The rate card is the table house_rates.
 //
 // Never logged: the pincode, what the user wrote, or the key.
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createServiceClient, getConfigValue, loadConfigMap } from "../_shared/app_config.ts";
 import type { AskAi } from "../_shared/house_ai.ts";
+import { DEFAULT_HOUSE_AI_MODEL, openRouterAsk } from "../_shared/house_ai_openrouter.ts";
 import { parseRates, type RateCard } from "../_shared/house_cost.ts";
 import { handleHouseRequest, type HouseStore, type StoredSession } from "../_shared/house_service.ts";
 import { isTestPhone } from "../_shared/phone_login.ts";
@@ -138,11 +139,10 @@ function dailyLimit(value: string): number {
   return value !== "" && Number.isInteger(limit) && limit >= 0 ? limit : DEFAULT_DAILY_LIMIT;
 }
 
-/** The AI, when a key is set. Loaded only then: the SDK is not needed for a plan made by the rules. */
-async function aiFor(key: string, model: string): Promise<AskAi | null> {
+/** The AI, when a key is set. */
+function aiFor(key: string, model: string): AskAi | null {
   if (!key) return null;
-  const { claudeAsk, DEFAULT_HOUSE_AI_MODEL } = await import("../_shared/house_ai_claude.ts");
-  return claudeAsk(key, model || DEFAULT_HOUSE_AI_MODEL, (code) => log("ai_failed", { code }, "warn"));
+  return openRouterAsk(key, model || DEFAULT_HOUSE_AI_MODEL, (code) => log("ai_failed", { code }, "warn"));
 }
 
 /** Our own thrown messages, "<step> <code>" for the steps above, and nothing else. */
@@ -162,7 +162,7 @@ Deno.serve(async (req) => {
     const reply = await handleHouseRequest(
       {
         store: houseStore(client),
-        ask: await aiFor(getConfigValue(config, "anthropic_api_key"), getConfigValue(config, "house_ai_model")),
+        ask: aiFor(getConfigValue(config, "openrouter_api_key"), getConfigValue(config, "openrouter_model")),
         dailyLimit: dailyLimit(getConfigValue(config, "house_daily_limit")),
         // A login test number (the store-review account) is never asked to pay, and cannot.
         hasAccess: async () =>

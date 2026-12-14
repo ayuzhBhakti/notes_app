@@ -9,14 +9,15 @@ import '../../providers.dart';
 import '../../services/payment_gateway.dart';
 import '../../utils/errors.dart';
 import '../../widgets/brand.dart';
+import '../../widgets/legal_links.dart';
 
 /// Third screen of the deep-link flow: the trial offer, paid by UPI AutoPay.
 ///
-/// Laid out like the CashAlert paywall, without its "Log out": heading with a
-/// pill, rating, preview,
-/// feature badges, the two prices, a line of social proof, and a bottom bar
-/// with the UPI app on the left and "Try Now" on the right. Every word, price,
-/// icon, picture and the accent colour can come from the backend (the
+/// One column, in this order: the name, a large square picture (or video), the
+/// title, the trial price, what will be charged every month, the feature
+/// badges and the legal links. Pinned at the foot: the UPI app on the left and
+/// "Try Now" on the right. Every word, price, icon,
+/// picture and the accent colour can come from the backend (the
 /// `paywall_*` rows of `app_config`); a part with nothing to show is left out,
 /// and a blank text falls back to the app's own.
 class PaywallScreen extends ConsumerStatefulWidget {
@@ -136,19 +137,32 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
         child: Column(
           children: <Widget>[
             // No "Log out" here, by decision: the paywall leads only forward.
-            // The web page screen still has one.
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 16, 20, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: BrandHeader(),
-              ),
+              child: Center(child: BrandHeader()),
             ),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
                 child: Column(
                   children: <Widget>[
+                    if (config.previewVideoUrl != null) ...<Widget>[
+                      _PreviewVideo(
+                        // A new URL from the backend starts a new player.
+                        key: ValueKey<String>(config.previewVideoUrl!),
+                        url: config.previewVideoUrl!,
+                        fallbackImageUrl: config.previewImageUrl,
+                        aspectRatio: config.videoAspectRatio,
+                        paused: busy,
+                      ),
+                      const SizedBox(height: 20),
+                    ] else if (config.previewImageUrl != null) ...<Widget>[
+                      _Preview(
+                        url: config.previewImageUrl!,
+                        aspectRatio: config.videoAspectRatio,
+                      ),
+                      const SizedBox(height: 20),
+                    ],
                     _Heading(config: config, accent: accent),
                     if (config.paywallSubtitle.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 10),
@@ -160,34 +174,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                         ),
                       ),
                     ],
-                    if (config.ratingValue.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      _Rating(
-                        value: config.ratingValue,
-                        caption: config.ratingCaption,
-                      ),
-                    ],
-                    if (config.previewVideoUrl != null) ...<Widget>[
-                      const SizedBox(height: 22),
-                      _PreviewVideo(
-                        // A new URL from the backend starts a new player.
-                        key: ValueKey<String>(config.previewVideoUrl!),
-                        url: config.previewVideoUrl!,
-                        fallbackImageUrl: config.previewImageUrl,
-                        aspectRatio: config.videoAspectRatio,
-                        paused: busy,
-                      ),
-                    ] else if (config.previewImageUrl != null) ...<Widget>[
-                      const SizedBox(height: 22),
-                      _Preview(url: config.previewImageUrl!),
-                    ],
-                    if (config.features.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 26),
-                      _Features(config: config, accent: accent),
-                    ],
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 4),
                     _Price(config: config, accent: accent),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 4),
                     // Always shown: the sentence that says money will be taken
                     // every month. The backend may word it; blank falls back
                     // to the app's own, so it can never disappear.
@@ -198,6 +187,21 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                    if (gateway.isSimulated) ...<Widget>[
+                      const SizedBox(height: 8),
+                      const _TestModeNotice(),
+                    ],
+                    if (config.ratingValue.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 12),
+                      _Rating(
+                        value: config.ratingValue,
+                        caption: config.ratingCaption,
+                      ),
+                    ],
+                    if (config.features.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 20),
+                      _Features(config: config, accent: accent),
+                    ],
                     if (config.socialProofs.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 20),
                       _SocialProof(
@@ -206,103 +210,126 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                         color: accent.color,
                       ),
                     ],
-                    if (gateway.isSimulated) ...<Widget>[
-                      const SizedBox(height: 16),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Icon(
-                            Icons.science_outlined,
-                            size: 18,
-                            color: colors.tertiary,
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              'Test mode: no payment is taken.',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (purchase.hasError) ...<Widget>[
-                      const SizedBox(height: 16),
-                      _PurchaseError(error: purchase.error!),
-                    ],
+                    const SizedBox(height: 4),
+                    const LegalLinkRow(
+                      termsIdentifier: 'paywall_terms_link',
+                      privacyIdentifier: 'paywall_privacy_link',
+                    ),
                   ],
                 ),
               ),
             ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: colors.outlineVariant)),
+            // Outside the scrolling part, so that it is never out of sight;
+            // capped, so that huge text cannot push the pay button away.
+            if (purchase.hasError)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.25,
+                ),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+                  child: _PurchaseError(error: purchase.error!),
+                ),
               ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 20, 10),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Semantics(
-                        identifier: 'paywall_upi_selector',
-                        button: true,
-                        child: TextButton(
-                          onPressed: busy
-                              ? null
-                              : () => _pickUpiApp(apps, selected),
-                          style: TextButton.styleFrom(
-                            foregroundColor: colors.onSurface,
-                            alignment: Alignment.centerLeft,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 12,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Flexible(
-                                child: Text(
-                                  selected?.name ?? config.upiSelectText,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              const Icon(Icons.keyboard_arrow_down),
-                            ],
-                          ),
+            _PayBar(
+              config: config,
+              upiAppName: selected?.name,
+              onPickUpiApp: busy ? null : () => _pickUpiApp(apps, selected),
+              onPay: busy ? null : () => _tryNow(apps, selected),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The foot of the screen, always in sight: the UPI app on the left, the pay
+/// button on the right.
+class _PayBar extends StatelessWidget {
+  const _PayBar({
+    required this.config,
+    required this.upiAppName,
+    required this.onPickUpiApp,
+    required this.onPay,
+  });
+
+  final RemoteConfig config;
+
+  /// Null when no UPI app is installed.
+  final String? upiAppName;
+
+  /// Null while a payment runs.
+  final VoidCallback? onPickUpiApp;
+  final VoidCallback? onPay;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final TextStyle? bold = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w700,
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 20, 10),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Semantics(
+                identifier: 'paywall_upi_selector',
+                button: true,
+                child: TextButton(
+                  onPressed: onPickUpiApp,
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.onSurface,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 12,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          upiAppName ?? config.upiSelectText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: bold,
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Semantics(
-                      identifier: 'paywall_try_now_button',
-                      child: SizedBox(
-                        height: 52,
-                        child: FilledButton(
-                          onPressed: busy ? null : () => _tryNow(apps, selected),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(132, 52),
-                            padding: const EdgeInsets.symmetric(horizontal: 28),
-                            textStyle: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          // The processing screen covers this while busy.
-                          child: Text(
-                            config.ctaText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                      const Icon(Icons.keyboard_arrow_down),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Semantics(
+              identifier: 'paywall_try_now_button',
+              child: ConstrainedBox(
+                // Huge text or a long button text is cut, not overflowed.
+                constraints: const BoxConstraints.tightFor(height: 52).copyWith(
+                  maxWidth: MediaQuery.sizeOf(context).width * 0.5,
+                ),
+                child: FilledButton(
+                  onPressed: onPay,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(132, 52),
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    textStyle: bold,
+                  ),
+                  // The processing screen covers this while busy.
+                  child: Text(
+                    config.ctaText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),
@@ -313,7 +340,34 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   }
 }
 
-/// "1-Day [₹3] Trial": text, a filled pill, text.
+/// Only for the simulated gateway, where no money moves.
+class _TestModeNotice extends StatelessWidget {
+  const _TestModeNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        Icon(Icons.science_outlined, size: 18, color: colors.tertiary),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            'Test mode: no payment is taken.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// "1-Day Trial", or "1-Day [FREE] Trial" when the backend sends a badge. With
+/// none there is no pill: the price stands right under the title.
 class _Heading extends StatelessWidget {
   const _Heading({required this.config, required this.accent});
 
@@ -326,9 +380,6 @@ class _Heading extends StatelessWidget {
     final TextStyle? style = theme.textTheme.headlineSmall?.copyWith(
       fontWeight: FontWeight.w700,
     );
-    final String badge = config.paywallTitleBadge.isEmpty
-        ? config.trialPriceLabel
-        : config.paywallTitleBadge;
 
     return Semantics(
       header: true,
@@ -340,22 +391,23 @@ class _Heading extends StatelessWidget {
         children: <Widget>[
           if (config.paywallTitlePrefix.isNotEmpty)
             Text(config.paywallTitlePrefix, style: style),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: accent.color,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                badge,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: accent.onColor,
-                  fontWeight: FontWeight.w700,
+          if (config.paywallTitleBadge.isNotEmpty)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: accent.color,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Text(
+                  config.paywallTitleBadge,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: accent.onColor,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
-          ),
           if (config.paywallTitleSuffix.isNotEmpty)
             Text(config.paywallTitleSuffix, style: style),
         ],
@@ -418,29 +470,57 @@ class _Rating extends StatelessWidget {
   }
 }
 
+/// The backend's picture, in the same card as the video.
 class _Preview extends StatelessWidget {
-  const _Preview({required this.url});
+  const _Preview({required this.url, required this.aspectRatio});
 
   final String url;
+  final double aspectRatio;
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: SizedBox(
-        height: 180,
-        width: double.infinity,
-        child: ColoredBox(
-          color: colors.surfaceContainerHighest,
-          child: Image.network(
-            url,
-            fit: BoxFit.cover,
-            excludeFromSemantics: true,
-            // The tinted box stays: a broken picture must not move the
-            // price and the button around.
-            errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                const SizedBox.shrink(),
+    return _PreviewCard(
+      aspectRatio: aspectRatio,
+      child: Image.network(
+        url,
+        fit: BoxFit.cover,
+        excludeFromSemantics: true,
+        // The tinted box stays: a broken picture must not move the price
+        // around.
+        errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
+            const SizedBox.shrink(),
+      ),
+    );
+  }
+}
+
+/// The rounded, tinted, centred box the picture or the video is drawn in.
+class _PreviewCard extends StatelessWidget {
+  const _PreviewCard({required this.aspectRatio, required this.child});
+
+  /// Of the screen's width, and the most of its height: the title and the
+  /// price must stay in sight above the pay button.
+  static const double _widthFraction = 0.82;
+  static const double _maxHeightFraction = 0.37;
+
+  final double aspectRatio;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final Size screen = MediaQuery.sizeOf(context);
+    return Center(
+      child: SizedBox.fromSize(
+        size: previewCardSize(
+          maxWidth: screen.width * _widthFraction,
+          maxHeight: screen.height * _maxHeightFraction,
+          ratio: aspectRatio,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: ColoredBox(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: child,
           ),
         ),
       ),
@@ -545,29 +625,9 @@ class _PreviewVideoState extends State<_PreviewVideo> {
     final String? image = widget.fallbackImageUrl;
     if (_failed && image == null) return const SizedBox.shrink();
     final ColorScheme colors = Theme.of(context).colorScheme;
-    // A tall video must not push the price and the button off the screen.
-    final double maxHeight = MediaQuery.sizeOf(context).height * 0.45;
-
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints box) {
-        final Size card = previewCardSize(
-          maxWidth: box.maxWidth,
-          maxHeight: maxHeight,
-          ratio: widget.aspectRatio,
-        );
-        return Center(
-          child: SizedBox.fromSize(
-            size: card,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: ColoredBox(
-                color: colors.surfaceContainerHighest,
-                child: _failed ? _picture(image!) : _player(colors, image),
-              ),
-            ),
-          ),
-        );
-      },
+    return _PreviewCard(
+      aspectRatio: widget.aspectRatio,
+      child: _failed ? _picture(image!) : _player(colors, image),
     );
   }
 
@@ -706,11 +766,17 @@ class _Price extends StatelessWidget {
             ),
             const SizedBox(width: 14),
           ],
-          Text(
-            config.trialPriceLabel,
-            style: theme.textTheme.displaySmall?.copyWith(
-              color: accent.color,
-              fontWeight: FontWeight.w700,
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                config.trialPriceLabel,
+                style: theme.textTheme.displayLarge?.copyWith(
+                  color: accent.color,
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
+                ),
+              ),
             ),
           ),
         ],
@@ -999,6 +1065,10 @@ const Map<String, IconData> kPaywallIcons = <String, IconData>{
   'phone': Icons.smartphone_rounded,
   'cloud': Icons.cloud_done_rounded,
   'ad_free': Icons.block_rounded,
+  'home': Icons.home_rounded,
+  'floor_plan': Icons.architecture_rounded,
+  'calculator': Icons.calculate_rounded,
+  'share': Icons.share_rounded,
 };
 
 /// An icon chosen by the backend: an https image, a name from
@@ -1040,7 +1110,7 @@ class _ConfigIcon extends StatelessWidget {
   }
 }
 
-/// The preview card's size: full width at the backend's [ratio], or narrower
+/// The preview card's size: [maxWidth] at the backend's [ratio], or narrower
 /// when that would be taller than [maxHeight]. It depends on the settings
 /// alone, never on the video, so it is the same before and after the video
 /// loads.

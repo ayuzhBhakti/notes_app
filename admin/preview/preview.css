@@ -199,8 +199,8 @@
 .otp-box.focused { box-shadow: inset 0 0 0 2px var(--primary); }
 
 /* ---- Paywall ---- */
-.pw-head { padding: 16px 20px 0; flex: none; }
-.pw-scroll { padding: 20px 24px 24px; align-items: center; }
+.pw-head { padding: 16px 20px 0; flex: none; display: flex; justify-content: center; }
+.pw-scroll { padding: 20px 24px 4px; align-items: center; }
 .pw-scroll > * { max-width: 100%; }
 .pw-heading { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; text-align: center; }
 .pill-badge { background: var(--accent-color); color: var(--accent-on-color); border-radius: 999px; padding: 4px 12px; }
@@ -246,6 +246,7 @@
 .ic-img.bad + .ic-fallback { display: inline-block !important; }
 
 .pw-price { display: flex; align-items: center; justify-content: center; }
+.pw-amount { font-size: 57px; line-height: 1.1; letter-spacing: -.25px; }
 .strike { text-decoration: line-through; text-decoration-color: var(--on-surface-variant); }
 
 .social {
@@ -263,6 +264,8 @@
 }
 .upi-pick { flex: 1; min-width: 0; display: flex; align-items: center; padding: 12px 8px; color: var(--on-surface); }
 .cta { height: 52px; min-width: 132px; padding: 0 28px; margin-left: 12px; max-width: 60%; }
+.pw-legal { padding: 12px 0; text-align: center; }
+.pw-legal u { color: var(--primary); font-weight: 600; }
 
 /* UPI sheet over the paywall. */
 .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .54); z-index: 3; }

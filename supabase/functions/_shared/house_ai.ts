@@ -5,7 +5,7 @@
 // placing walls: the packer does that (house_layout.ts). Its answer is tidied and checked here
 // before it is used, and any failure falls back to the rules, so the owner always gets a plan.
 //
-// No AI library here: the call itself is [AskAi], supplied by house_ai_claude.ts. That keeps
+// No network here: the call itself is [AskAi], supplied by house_ai_openrouter.ts. That keeps
 // these rules testable without a network or a key.
 
 import { tidyText } from "./house_inputs.ts";

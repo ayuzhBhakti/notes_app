@@ -15,6 +15,58 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-15 — Release bundle 1.0.9+10 (not uploaded)
+
+**Request:** the release app bundle for the Play Store.
+**Changes:** none in code; the owner had already set `1.0.9+10` in `pubspec.yaml`. Version line in `store/play/README.md`.
+**Verified:** `flutter analyze` clean, 313 tests pass, `flutter build appbundle` succeeded (63.8 MB); signature valid, upload key `C3:40:52…`, package `com.spacewire.evos`, label Ghar AI. This exact bundle was not installed on a phone; the release APK of the same code was (as 1.0.8+9).
+**Docs updated:** AGENT_CONTEXT, `store/play/README.md`, this log.
+**Follow-ups:** upload; the blockers in `store/play/README.md`; the OpenRouter key is still blank.
+
+## 2026-12-15 — House plans' AI through OpenRouter
+
+**Request:** use an OpenRouter key for the AI, the same as CashAlert's udhaar parsing, managed from the backend.
+**Changes:** `_shared/house_ai_openrouter.ts` (and its test) replaces `house_ai_claude.ts`; `house-generate` reads the private rows `openrouter_api_key` and `openrouter_model` (default `google/gemini-2.5-flash`, strict JSON schema); migration `20261215120000_house_openrouter.sql` adds them and removes the two unused Anthropic rows while blank.
+**Why:** CashAlert's row names and request shape, without its function-secret fallback. The refund rule (rule 30) is kept: an unusable answer is a paid call, an outage is not.
+**Verified:** `deno check` on `house-generate`; 165 Deno tests (13 new). Not verified: a real OpenRouter call.
+**Docs updated:** 05, 07, 09, AGENT_CONTEXT, this log.
+**Live (2026-12-15, owner's instruction):** migration pushed, `house-generate` v6 deployed; seen: both rows private, key blank, model set, the two old rows gone, 401 without a token.
+**Follow-ups:** the owner's key, then one real plan with wishes and one change.
+
+## 2026-12-15 — Paywall features with icons, old bottom bar back
+
+**Request:** 3 or 4 features with matching icons; UPI app and CTA as before.
+**Changes:** `_PayBar` is the old row again (UPI app left, "Try Now" right, no price in it); the AutoPay sentence is under the price, the links under the badges, a payment error just above the bar. New default features and icons in `remote_config.dart`; new icon names `home`, `floor_plan`, `calculator`, `share`. Default icons apply only while the backend sends neither row. Admin preview, icon picker and form mirrored.
+**Why:** the features name only what the app does today; changing a plan by text is left out because it needs the AI key.
+**Verified:** see the commands in AGENT_CONTEXT; release APK on the test phone; admin preview rendered with the new features. The new features were not seen on the phone: the live rows still send the old three.
+**Docs updated:** 08, 09, AGENT_CONTEXT, this log.
+**Follow-ups:** live rows `paywall_features` and `paywall_feature_icons`, waiting for the owner.
+
+## 2026-12-15 — Paywall layout like Makaan AI's
+
+**Request:** make the paywall look the same as Makaan AI's. Their layout was followed; the words, colours and picture are Ghar AI's.
+**Changes:** `paywall_screen.dart`: centred name, large picture card in the backend's shape (was a cropped 180 dp strip), title, large price, badges; pinned foot with the UPI app, one full-width button carrying the price, the payment error, the AutoPay sentence and legal links. A blank `paywall_title_badge` no longer draws a pill. `LegalLinkRow` takes its identifiers. `admin/preview/` (screens, resolve, CSS) and `admin/form.js` mirrored. Maestro flows select the button by identifier.
+**Why:** kept from our own screen: the UPI app selector (our payment needs an app chosen) and the full AutoPay sentence, now always in sight by the button.
+**Verified:** `flutter analyze` clean; 313 Flutter tests (6 new: order and sizes on a phone, 320x568 at text sizes 1, 1.5 and 2 with an error showing, badge, price in the button); 20 admin preview tests; both flows pass `check-syntax` only; release APK installed on the test phone and the paywall seen with live settings; the admin preview's paywall rendered and looked at. No payment was made.
+**Docs updated:** 08, 09, AGENT_CONTEXT, this log.
+**Follow-ups:** the sign-in number row overflows at 320 dp wide with text size 2 (found by a test, not fixed).
+
+## 2026-12-14 — Paywall picture
+
+**Request:** a paywall placeholder image like Makaan AI's. Their paywall blocks screen capture, so only its layout was seen (a square picture under the app name); the picture is our own.
+**Changes:** `store/paywall/` (`paywall_hi.jpg`, `paywall_en.jpg`, 1080 x 1080, and `make.py`). Not uploaded, no live row changed.
+**Follow-ups:** with a video set, `paywall_preview_image_url` shows only until it loads or if it fails; with no video the app crops the picture to a 180 dp strip. The live `paywall_video_url` is a "heybuddy" video.
+**Docs updated:** this entry.
+
+## 2026-12-14 — Play Store listing (text, feature graphic, screenshots)
+
+**Request:** "generate playstore listing full content feature image, creative screenshots and descriptions"; "reset the limit for test number".
+**Changes:** new `store/play/`: text, 7 screenshots and a feature graphic each in English and Hindi, Play Console answers (`README.md`), raw captures and the generator `src/make.py`. Live: the review account's `house_usage` for the day set to 0 (twice); two plots made on it.
+**How:** real captures from the test phone, through a temporary side-by-side build (`com.spacewire.evos.shots`, since uninstalled; `build.gradle.kts` restored).
+**Verified:** text within Play's limits; images 1080x1920 and 1024x500 without alpha. Nothing uploaded.
+**Docs updated:** `docs/README.md`, `ai/AGENT_CONTEXT.md`, `store/play/README.md`.
+**Follow-ups:** blockers listed in `store/play/README.md`: live privacy and delete-data pages still describe the notes app; placeholder rates show in the cost screenshots; alternative billing enrolment. "1 plans left today" is wrong English in the app.
+
 ## 2026-12-14 — house-generate requires a subscription
 
 **Request:** "add the subscription check to house-generate but with test number user can generate".

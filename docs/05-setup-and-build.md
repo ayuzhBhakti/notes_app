@@ -24,7 +24,7 @@ flutter build apk --debug --dart-define=SUPABASE_URL=   # test mode: no backend,
 /opt/homebrew/bin/deno test --allow-net --allow-env supabase/functions/_shared/   # shared edge-function tests
 ```
 
-The flutter test total is 307 (2026-12-14). The Deno total is 152. Deno is installed at `/opt/homebrew/bin/deno`.
+The flutter test total is 313 (2026-12-15). The Deno total is 165. Deno is installed at `/opt/homebrew/bin/deno`.
 
 ## Firebase configuration
 
@@ -79,7 +79,7 @@ The same two flags go on `flutter build`. Creating and filling the project is in
 Two edge-function secrets matter for the sign-in and the home screen, and the rest are `app_config` rows (see [09](09-deep-link-onboarding.md#settings-the-app_config-table)):
 
 - `PHONE_LOGIN_JWT_SECRET`: the project's legacy JWT secret. `phone-login` signs its sessions with it. Nothing signs in until it is set.
-- The Anthropic key is the private row `anthropic_api_key`, not a secret. Blank means plans still work from the rules, and change requests are refused.
+- The OpenRouter key is the private row `openrouter_api_key` (model: `openrouter_model`), as in CashAlert, not a function secret. Blank means plans still work from the rules, and change requests are refused.
 
 ### Analytics keys
 
@@ -116,7 +116,7 @@ Good: every `last-modified` date is the upload date. A file with an older date a
 - **Bump the three FlutterFire packages together.** `firebase_core`, `firebase_auth` and `cloud_firestore` are pinned to exact versions. Each ships an iOS Swift package that pins the Firebase iOS SDK to an exact version, and all three must agree or Swift Package Manager cannot resolve.
 - **Mixpanel and the Facebook SDK are Gradle dependencies, not pub packages.** They are in [android/app/build.gradle.kts](../android/app/build.gradle.kts) and used from Kotlin. Do not add `mixpanel_flutter` or `facebook_app_events` beside them.
 - **`url_launcher` and `share_plus` are pub plugins,** unlike the payment and analytics SDKs. `share_plus` (13.3.1) is what sends a plan or a cost to the phone's share sheet.
-- **Edge-function packages are pinned in the import lines:** `npm:@anthropic-ai/sdk@1.20.0` and `npm:zod@4.6.7` are imported only by [house_ai_claude.ts](../supabase/functions/_shared/house_ai_claude.ts), the one file allowed to reach the Anthropic API.
+- **The house plans' AI needs no package:** [house_ai_openrouter.ts](../supabase/functions/_shared/house_ai_openrouter.ts), the one file allowed to reach OpenRouter, uses `fetch`.
 
 ## Troubleshooting
 

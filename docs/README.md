@@ -20,6 +20,8 @@ Start here. Every document in this folder describes the code as it actually is, 
 | — | [Admin panel guide](ADMIN_PANEL_GUIDE.md) | For admins, in plain words: unlocking the panel, adding a source, what each field changes, the rules, install links |
 | — | [Mixpanel events guide](MIXPANEL_EVENTS_GUIDE.md) | For the team, in plain words: every app and server event, the ad fields on each, ready-made reports |
 
+The Play Store listing (text, images, Play Console answers) is in [store/play/](../store/play/README.md).
+
 ## For AI agents
 
 | Document | Purpose |

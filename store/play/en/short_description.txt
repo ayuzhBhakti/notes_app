@@ -1,0 +1,1 @@
+Enter your plot size to get a house floor plan and a building cost estimate.

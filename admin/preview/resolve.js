@@ -5,7 +5,10 @@
 // Pure functions only; tested by resolve.test.js.
 
 export const DEFAULT_SEED = "#6D28D9";
-const DEFAULT_FEATURES = ["Full access", "Cancel anytime", "Secure UPI AutoPay"];
+const DEFAULT_FEATURES = [
+  "House floor plan", "Cost estimate", "Save and share", "Cancel anytime",
+];
+const DEFAULT_FEATURE_ICONS = ["floor_plan", "calculator", "share", "cancel"];
 const MAX_FEATURES = 4;
 const MIN_RATIO = 0.25;
 const MAX_RATIO = 4;
@@ -44,6 +47,10 @@ export const PAYWALL_ICONS = Object.freeze({
   phone: "smartphone",
   cloud: "cloud_done",
   ad_free: "block",
+  home: "home",
+  floor_plan: "architecture",
+  calculator: "calculate",
+  share: "share",
 });
 
 // Dart's double.tryParse: plain decimal or exponent, no hex, no blanks.
@@ -182,7 +189,7 @@ export function resolveConfig(rows) {
     paywallTitlePrefix: optional("paywall_title_prefix", "1-Day"),
     paywallTitleBadge,
     paywallTitleSuffix: optional("paywall_title_suffix", "Trial"),
-    badgeText: paywallTitleBadge || trialPriceLabel,
+    badgeText: paywallTitleBadge,
     ratingValue: optional("paywall_rating_value", ""),
     ratingCaption: optional("paywall_rating_caption", ""),
     previewImageUrl: url("paywall_preview_image_url"),
@@ -190,7 +197,9 @@ export function resolveConfig(rows) {
     videoAspectRatio: ratio("paywall_video_aspect_ratio", 1),
     paywallSubtitle: optional("paywall_subtitle", ""),
     features: list("paywall_features", DEFAULT_FEATURES).slice(0, MAX_FEATURES),
-    featureIcons: paired("paywall_feature_icons"),
+    // The app's own icons belong to the app's own features only.
+    featureIcons: has("paywall_features") || raw("paywall_feature_icons")
+      ? paired("paywall_feature_icons") : DEFAULT_FEATURE_ICONS,
     showStrikePrice: flag("paywall_show_strike_price", false),
     accentColor: parseColor(rows.paywall_accent_color),
     autoPayText,

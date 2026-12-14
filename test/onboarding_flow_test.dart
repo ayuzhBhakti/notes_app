@@ -689,8 +689,8 @@ void main() {
       expect(find.text('Zed'), findsOneWidget);
       expect(find.text('7-Day'), findsOneWidget);
       expect(find.text('Pass'), findsOneWidget);
-      // The pill and the large price; no struck-through monthly price.
-      expect(find.text('₹5'), findsNWidgets(2));
+      // The large price; no struck-through monthly price.
+      expect(find.text('₹5'), findsOneWidget);
       expect(find.text('₹499'), findsNothing);
       expect(find.text('Alpha'), findsOneWidget);
       expect(find.text('Beta'), findsOneWidget);
@@ -736,10 +736,113 @@ void main() {
       );
       await signIn(tester);
 
-      // The 800 x 600 test screen: 752 wide after padding, and at most 45%
-      // of 600 tall, so a 9:16 card is 270 tall and 151.875 wide. The
-      // picture stands in for the video in the same box.
-      expect(tester.getSize(find.byType(Image)), const Size(151.875, 270));
+      // The 800 x 600 test screen: at most 37% of 600 tall, so a 9:16 card
+      // is 222 tall and 124.875 wide. The picture stands in for the video in
+      // the same box.
+      expect(tester.getSize(find.byType(Image)), const Size(124.875, 222));
+    });
+
+    group('on a phone', () {
+      const Map<String, String> settings = <String, String>{
+        'paywall_preview_image_url': 'https://cdn.example.com/plan.jpg',
+        'paywall_title_prefix': '1-Day',
+        'paywall_title_suffix': 'Trial',
+      };
+
+      void phone(WidgetTester tester, Size size) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+      }
+
+      testWidgets('name, square picture, title, price and button, in order',
+          (tester) async {
+        phone(tester, const Size(384, 853));
+        await launch(
+          tester,
+          gateway: FakeGateway(isSimulated: true),
+          setup: (FakeBackend b) => b.config = settings,
+        );
+        await signIn(tester);
+
+        final Rect picture = tester.getRect(find.byType(Image));
+        expect(picture.width, closeTo(384 * 0.82, 0.01));
+        expect(picture.height, picture.width);
+        expect(picture.center.dx, 192);
+
+        final Rect price = tester.getRect(find.text('₹3').first);
+        final Rect button = tester.getRect(
+          find.bySemanticsIdentifier('paywall_try_now_button'),
+        );
+        final double title = tester.getCenter(find.text('1-Day')).dy;
+        expect(picture.bottom, lessThan(title));
+        expect(title, lessThan(price.top));
+        expect(price.bottom, lessThan(button.top));
+        // The UPI app on the left, the button on the right, on one line.
+        final Rect upi = tester.getRect(
+          find.bySemanticsIdentifier('paywall_upi_selector'),
+        );
+        expect(upi.right, lessThan(button.left));
+        expect(upi.center.dy, closeTo(button.center.dy, 1));
+
+        // What will be charged is in sight without scrolling; the features
+        // and the links follow it.
+        final Rect terms = tester.getRect(
+          find.textContaining('every month by UPI AutoPay'),
+        );
+        expect(terms.top, greaterThanOrEqualTo(price.bottom));
+        expect(terms.bottom, lessThan(button.top));
+        for (final Finder part in <Finder>[
+          find.text('House floor plan'),
+          find.text('Cost estimate'),
+          find.text('Save and share'),
+          find.text('Cancel anytime'),
+          find.byIcon(Icons.architecture_rounded),
+          find.byIcon(Icons.calculate_rounded),
+          find.byIcon(Icons.share_rounded),
+          find.byIcon(Icons.cancel_rounded),
+          find.bySemanticsIdentifier('paywall_terms_link'),
+          find.bySemanticsIdentifier('paywall_privacy_link'),
+        ]) {
+          expect(tester.getRect(part).top, greaterThanOrEqualTo(terms.bottom));
+        }
+      });
+
+      for (final double scale in <double>[1, 1.5, 2]) {
+        testWidgets('a small phone at text size $scale does not overflow',
+            (tester) async {
+          await launch(
+            tester,
+            gateway: FakeGateway(
+              failure: const PaymentFailure(PaymentError.declined),
+            ),
+            setup: (FakeBackend b) => b.config = settings,
+          );
+          await signIn(tester);
+          // Only the paywall is under test, so it shrinks after sign-in.
+          phone(tester, const Size(320, 568));
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpAndSettle();
+          await tapTryNow(tester);
+
+          expect(tester.takeException(), isNull);
+          expect(find.textContaining("didn't go through"), findsOneWidget);
+          expect(find.text('Try Now').hitTestable(), findsOneWidget);
+        });
+      }
+    });
+
+    testWidgets('a badge the backend sends is drawn in the title',
+        (tester) async {
+      await launch(
+        tester,
+        setup: (FakeBackend b) =>
+            b.config = <String, String>{'paywall_title_badge': 'FREE'},
+      );
+      await signIn(tester);
+
+      expect(find.text('FREE'), findsOneWidget);
     });
 
     testWidgets('every word and icon can come from the backend',
@@ -810,7 +913,7 @@ void main() {
 
       expect(find.byIcon(Icons.star_rounded), findsNothing);
       expect(find.byIcon(Icons.auto_awesome), findsNothing);
-      expect(find.text('₹3'), findsNWidgets(2));
+      expect(find.text('₹3'), findsOneWidget);
       // The struck-through monthly price is off unless the backend turns it on.
       expect(find.text('₹299'), findsNothing);
     });

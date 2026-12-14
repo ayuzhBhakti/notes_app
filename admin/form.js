@@ -25,7 +25,7 @@ const ADVANCED = [
   { key: "paywall_accent_color", label: "Highlight colour", type: "color", screen: "paywall", part: "accent", help: "The price pill, the big price and the icons. Blank uses the brand colour." },
   { sub: "Paywall heading" },
   { key: "paywall_title_prefix", label: "Heading — first part", type: "text", screen: "paywall", part: "heading", help: 'e.g. "1-Day".' },
-  { key: "paywall_title_badge", label: "Heading — pill", type: "text", screen: "paywall", part: "heading", help: "Blank shows the trial price." },
+  { key: "paywall_title_badge", label: "Heading — pill", type: "text", screen: "paywall", part: "heading", help: "Blank shows no pill: the price stands under the title." },
   { key: "paywall_title_suffix", label: "Heading — last part", type: "text", screen: "paywall", part: "heading", help: 'e.g. "Trial".' },
   { sub: "Trust & social proof" },
   { key: "paywall_rating_value", label: "Rating", type: "text", screen: "paywall", part: "rating", help: "e.g. 4.6. Blank hides the rating." },
@@ -206,7 +206,7 @@ function featuresNode(row, defaultFor) {
   const split = (v) => (v == null ? [] : String(v).split("|").map((s) => s.trim()));
   const feats = split(row?.paywall_features).filter(Boolean);
   const icons = split(row?.paywall_feature_icons);
-  const defaults = String(defaultFor("paywall_features") || "Full access|Cancel anytime|Secure UPI AutoPay")
+  const defaults = String(defaultFor("paywall_features") || "House floor plan|Cost estimate|Save and share|Cancel anytime")
     .split("|").map((s) => s.trim()).filter(Boolean);
   for (let i = 0; i < MAX_FEATURES; i++) {
     const text = el("input", {

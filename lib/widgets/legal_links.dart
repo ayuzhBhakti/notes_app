@@ -90,9 +90,16 @@ class _LegalConsentTextState extends State<LegalConsentText> {
 }
 
 /// "Terms of Service · Privacy Policy" as two underlined text links, for the
-/// foot of a sheet.
+/// foot of a sheet or the paywall.
 class LegalLinkRow extends StatelessWidget {
-  const LegalLinkRow({super.key});
+  const LegalLinkRow({
+    super.key,
+    this.termsIdentifier = 'about_terms_row',
+    this.privacyIdentifier = 'about_privacy_row',
+  });
+
+  final String termsIdentifier;
+  final String privacyIdentifier;
 
   @override
   Widget build(BuildContext context) {
@@ -105,14 +112,14 @@ class LegalLinkRow extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         _LegalLink(
-          identifier: 'about_terms_row',
+          identifier: termsIdentifier,
           title: 'Terms of Service',
           uri: kTermsUri,
           style: legalLinkStyle(theme, base: plain),
         ),
         Text('  •  ', style: plain),
         _LegalLink(
-          identifier: 'about_privacy_row',
+          identifier: privacyIdentifier,
           title: 'Privacy Policy',
           uri: kPrivacyUri,
           style: legalLinkStyle(theme, base: plain),
