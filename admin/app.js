@@ -18,7 +18,7 @@ const $ = (id) => document.getElementById(id);
 
 // Placeholders when app_config doesn't return a key (the app's own defaults).
 const HARD_DEFAULTS = {
-  app_name: "Evos", theme_color: "#6D28D9",
+  app_name: "Ghar AI", theme_color: "#6D28D9",
   cashfree_trial_amount: "3", cashfree_recurring_amount: "299",
   paywall_title_prefix: "1-Day", paywall_title_suffix: "Trial",
   paywall_cta_text: "Try Now",

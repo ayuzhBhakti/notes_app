@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Behind the Buddhi AI adaptive icon; the same white as the artwork
+         (tool/app_icon/make_icons.sh pads with it). -->
+    <color name="ic_launcher_background">#FEFEFE</color>
+</resources>

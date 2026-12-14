@@ -19,7 +19,12 @@ flutter run              # run on the connected device
 flutter analyze          # static analysis; must report no issues
 flutter test             # unit tests; all must pass
 flutter build apk --debug
+flutter build apk --debug --dart-define=SUPABASE_URL=   # test mode: no backend, sample plans
+/opt/homebrew/bin/deno check supabase/functions/<fn>/index.ts   # type-check one edge function
+/opt/homebrew/bin/deno test --allow-net --allow-env supabase/functions/_shared/   # shared edge-function tests
 ```
+
+The flutter test total is 307 (2026-12-14). The Deno total is 152. Deno is installed at `/opt/homebrew/bin/deno`.
 
 ## Firebase configuration
 
@@ -71,6 +76,11 @@ flutter run \
 
 The same two flags go on `flutter build`. Creating and filling the project is in [09-deep-link-onboarding.md](09-deep-link-onboarding.md#setting-up-the-backend).
 
+Two edge-function secrets matter for the sign-in and the home screen, and the rest are `app_config` rows (see [09](09-deep-link-onboarding.md#settings-the-app_config-table)):
+
+- `PHONE_LOGIN_JWT_SECRET`: the project's legacy JWT secret. `phone-login` signs its sessions with it. Nothing signs in until it is set.
+- The Anthropic key is the private row `anthropic_api_key`, not a secret. Blank means plans still work from the rules, and change requests are refused.
+
 ### Analytics keys
 
 Mixpanel and the Facebook SDK stay off until their keys replace the placeholders in [analytics_keys.xml](../android/app/src/main/res/values/analytics_keys.xml). Where to find each key, and what a build without them does, is in [10-analytics.md](10-analytics.md#configuration).
@@ -105,7 +115,8 @@ Good: every `last-modified` date is the upload date. A file with an older date a
 
 - **Bump the three FlutterFire packages together.** `firebase_core`, `firebase_auth` and `cloud_firestore` are pinned to exact versions. Each ships an iOS Swift package that pins the Firebase iOS SDK to an exact version, and all three must agree or Swift Package Manager cannot resolve.
 - **Mixpanel and the Facebook SDK are Gradle dependencies, not pub packages.** They are in [android/app/build.gradle.kts](../android/app/build.gradle.kts) and used from Kotlin. Do not add `mixpanel_flutter` or `facebook_app_events` beside them.
-- **The WebView and `url_launcher` are pub plugins,** unlike the payment and analytics SDKs. `webview_flutter_android` is a direct dependency because [web_screen.dart](../lib/screens/onboarding/web_screen.dart) sets Android-only options through it.
+- **`url_launcher` and `share_plus` are pub plugins,** unlike the payment and analytics SDKs. `share_plus` (13.3.1) is what sends a plan or a cost to the phone's share sheet.
+- **Edge-function packages are pinned in the import lines:** `npm:@anthropic-ai/sdk@1.20.0` and `npm:zod@4.6.7` are imported only by [house_ai_claude.ts](../supabase/functions/_shared/house_ai_claude.ts), the one file allowed to reach the Anthropic API.
 
 ## Troubleshooting
 
@@ -159,15 +170,11 @@ The domain is not verified for the app. Approve it on the device with the comman
 
 ### "Something went wrong on our side" on the mobile-number screen
 
-Supabase refused the request, or a release build was made with the backend switched off: in a debug build the cause is logged with the tag `[evos]`. Usual causes: phone sign-in not enabled, the SMS hook not set or failing, or the Fast2SMS secrets missing.
+Supabase refused the request, or a release build was made with the backend switched off: in a debug build the cause is logged with the tag `[evos]`. Usual causes: phone sign-in not switched on yet (`phone_login_enabled` is `false` until the rollout in [09](09-deep-link-onboarding.md#setting-up-the-backend) is done), `PHONE_LOGIN_JWT_SECRET` not set on the function, or the Fast2SMS rows missing.
 
 ### `INSTALL_FAILED_UPDATE_INCOMPATIBLE` when installing a debug build
 
 The phone has a build with another signature, such as one installed from Play. Uninstall it first (`adb uninstall com.spacewire.evos`), which deletes its data.
-
-### The web page screen says "You're all set"
-
-The backend has no `webview_url`, or it is not https. Test-mode builds fetch no settings, so they always show this unless settings are seeded on the device ([09-deep-link-onboarding.md](09-deep-link-onboarding.md#setting-up-the-backend)).
 
 ### "You do not have permission to do that"
 

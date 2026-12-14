@@ -4,27 +4,30 @@ The app has three layers. Widgets read state from Riverpod providers, providers 
 
 ```mermaid
 flowchart TD
-    subgraph UI["UI — lib/screens, lib/widgets"]
+    subgraph UI["UI — lib/screens, lib/widgets, lib/house"]
         AppGate
         PhoneScreen
         OtpScreen
         PaywallScreen
-        WebScreen
+        HouseHomeScreen
     end
-    subgraph State["State — lib/providers.dart"]
+    subgraph State["State — lib/providers.dart, lib/house/house_providers.dart"]
         onboardingControllerProvider
         phoneAuthControllerProvider
         purchaseControllerProvider
         remoteConfigProvider
+        houseActionsProvider
     end
     subgraph Data["Services — lib/services"]
         EvosBackend
+        PhoneLogin
         PaymentGateway
         OnboardingStore
     end
 
     UI --> State
     State --> Data
+    EvosBackend --> PhoneLogin
     EvosBackend --> Supabase[(Supabase)]
     PaymentGateway --> Cashfree[Cashfree SDK, Kotlin]
     OnboardingStore --> Prefs[(shared_preferences)]
@@ -32,7 +35,7 @@ flowchart TD
 
 Analytics sits beside this: controllers and screens call `Analytics`, which sends to Mixpanel and the Facebook SDK over a method channel. It is described in [10-analytics.md](10-analytics.md).
 
-`AppGate` is the root widget. It shows the mobile-number, code, paywall or web page screen for the stage in `onboardingControllerProvider`; the details are in [09-deep-link-onboarding.md](09-deep-link-onboarding.md). The one exception is the review number 9931133385, which gets the notes screens backed by a device-local store (`LocalNotesStore`). The Firestore-backed notes path, `AuthService` and `NotesRepository` are still in the code but unused since 2026-10-22.
+`AppGate` is the root widget. It shows the mobile-number or code screen, the paywall, or the house-plan home (`HouseHomeScreen`) for the stage in `onboardingControllerProvider`. The two signed-in stages, `web` (a subscriber) and `notes` (the review number or a direct install, who are never asked to pay), both show the home screen. The details are in [09-deep-link-onboarding.md](09-deep-link-onboarding.md). The Firestore-backed notes path, `AuthService` and `NotesRepository` are still in the code but unused since 2026-10-22; the notes screens and their on-device store were removed on 2026-12-14.
 
 ## Folder layout
 
@@ -44,32 +47,31 @@ Analytics sits beside this: controllers and screens call `Analytics`, which send
 | [lib/models/note.dart](../lib/models/note.dart) | The `Note` model and its Firestore mapping |
 | [lib/services/auth_service.dart](../lib/services/auth_service.dart) | Firebase auth state and sign-out; unused since 2026-10-22 |
 | [lib/services/notes_repository.dart](../lib/services/notes_repository.dart) | Firestore reads and writes for notes; unused since the review account went local |
-| [lib/services/local_notes_store.dart](../lib/services/local_notes_store.dart) | `LocalNotesStore`: the review account's device-local notes, persisted through `OnboardingStore` |
 | [lib/models/onboarding.dart](../lib/models/onboarding.dart) | `OnboardingState` (stage and review-account flag), `OnboardingStage` |
 | [lib/models/review_account.dart](../lib/models/review_account.dart) | The store-review number and its fixed code |
 | [lib/models/country.dart](../lib/models/country.dart) | `Country` and the list for the sign-in country selector |
-| [lib/models/remote_config.dart](../lib/models/remote_config.dart) | `RemoteConfig`: the backend's name, logo, colour, paywall text, prices and web page URL, with defaults and parsing |
+| [lib/models/remote_config.dart](../lib/models/remote_config.dart) | `RemoteConfig`: the backend's name, logo, colour, paywall text, prices and `webview_url`, with defaults and parsing. Nothing reads `webview_url` since 2026-12-14 |
 | [lib/models/install_source.dart](../lib/models/install_source.dart) | `InstallSource`: the campaign fields of the Play install referrer, for analytics |
 | [lib/services/analytics.dart](../lib/services/analytics.dart) | `Analytics`, one method per event, and the method-channel client behind it |
 | [lib/supabase_options.dart](../lib/supabase_options.dart) | Supabase URL and anon key, from `--dart-define` |
 | [lib/services/install_referrer_service.dart](../lib/services/install_referrer_service.dart) | Reads the Play Store install referrer, for analytics; referrer marker constants |
-| [lib/services/evos_backend.dart](../lib/services/evos_backend.dart) | `EvosBackend`: phone sign-in, settings, subscription status and the payment functions on Supabase, plus the test-mode stand-in |
+| [lib/services/evos_backend.dart](../lib/services/evos_backend.dart) | `EvosBackend`: phone sign-in (through `PhoneLogin`), settings, subscription status, the payment functions and the house-plan functions on Supabase, plus the test-mode stand-in |
 | [lib/services/deep_link_service.dart](../lib/services/deep_link_service.dart) | Receives deep links, for analytics; link host and path constants |
 | [lib/services/onboarding_store.dart](../lib/services/onboarding_store.dart) | The onboarding stage, phone session and last settings, on the device |
 | [lib/services/payment_gateway.dart](../lib/services/payment_gateway.dart) | `PaymentGateway` interface, the Cashfree UPI AutoPay implementation and the simulated one |
-| [lib/screens/](../lib/screens/) | `AppGate`; the notes list, editor and profile (review account, local-only) |
-| [lib/screens/onboarding/](../lib/screens/onboarding/) | Mobile number, code, paywall, web page |
+| [lib/screens/](../lib/screens/) | `AppGate`; `profile_screen.dart`, the Settings screen reached from the home screen (language, About, Log out) |
+| [lib/screens/onboarding/](../lib/screens/onboarding/) | Mobile number, code, paywall |
+| [lib/house/](../lib/house/) | The house-plan home screen and its screens (form and History, the plan and cost result, the drawing), the models, providers, Hindi and English strings, and sample plans for test mode. Shown to every signed-in user |
+| [lib/services/phone_login.dart](../lib/services/phone_login.dart) | `PhoneLogin`: the app's own sign-in on the device. Asks for and checks a code, keeps and renews the session through the `phone-login` function |
+| [lib/services/backend_failure.dart](../lib/services/backend_failure.dart) | `BackendError` and `BackendFailure`, the failures every backend call throws (re-exported by `evos_backend.dart`) |
 | [lib/widgets/brand.dart](../lib/widgets/brand.dart) | `BrandShell`, `BrandLogo`, `BrandHeader`: the backend's name, colour and logo, applied to every reachable screen |
-| [lib/theme.dart](../lib/theme.dart) | `buildNotesTheme` and the brand colours and gradient, for the unreachable notes screens |
-| [lib/widgets/evos_mark.dart](../lib/widgets/evos_mark.dart) | `EvosMark`: the launcher icon drawn in code. Its only user, the Google sign-in screen, was deleted on 2026-10-22 |
-| [lib/widgets/user_avatar.dart](../lib/widgets/user_avatar.dart) | `UserAvatar`: the account photo or initials, on the notes list and the profile |
-| [lib/widgets/note_tile.dart](../lib/widgets/note_tile.dart) | One card of the notes list |
+| [lib/theme.dart](../lib/theme.dart) | `buildNotesTheme`, the app's Material theme set at the root (the home screen uses it), and the brand colours and gradient |
+| [lib/widgets/user_avatar.dart](../lib/widgets/user_avatar.dart) | `UserAvatar`: the account photo or initials. Unused since the notes list was removed (2026-12-14) |
 | [lib/widgets/track_view.dart](../lib/widgets/track_view.dart) | `TrackView`: reports a screen view once, for screens that are stateless |
 | [lib/utils/errors.dart](../lib/utils/errors.dart) | `describeError`: maps any thrown object to a user-facing `AppFailure`. `errorCode`: a short name for the same error, for analytics |
-| [android/.../notes/analytics/](../android/app/src/main/kotlin/com/spacewire/evos/analytics/) | Kotlin: `AnalyticsChannel`, `MixpanelSdk`, `MetaSdk` |
-| [android/.../notes/payments/](../android/app/src/main/kotlin/com/spacewire/evos/payments/) | Kotlin: `PaymentsChannel`, the Cashfree SDK and the list of installed UPI apps |
-| [supabase/](../supabase/) | The onboarding backend: one migration and four edge functions. Not deployed |
-| [lib/utils/format.dart](../lib/utils/format.dart) | `formatNoteTime`: relative time for list rows |
+| [android/.../evos/analytics/](../android/app/src/main/kotlin/com/spacewire/evos/analytics/) | Kotlin: `AnalyticsChannel`, `MixpanelSdk`, `MetaSdk` |
+| [android/.../evos/payments/](../android/app/src/main/kotlin/com/spacewire/evos/payments/) | Kotlin: `PaymentsChannel`, the Cashfree SDK and the list of installed UPI apps |
+| [supabase/](../supabase/) | The backend: fourteen migrations, eight edge functions and `_shared/`. The 2026-12-14 migrations were pushed and the four functions deployed on 2026-12-14; the login secret is not set yet |
 | [lib/utils/validators.dart](../lib/utils/validators.dart) | The Indian mobile-number rule for the sign-in screen |
 
 ## Providers
@@ -92,16 +94,14 @@ flowchart LR
 | `analyticsProvider` | `Provider<Analytics>` | Mixpanel and the Facebook SDK. Read by the controllers and by screens for view events. Override point for tests. |
 | `firebaseAuthProvider` | `Provider<FirebaseAuth>` | The `FirebaseAuth` instance. Override point for tests. |
 | `authServiceProvider` | `Provider<AuthService>` | Auth operations |
-| `authStateProvider` | `StreamProvider<User?>` | Firebase's auth state stream, read by the unreachable notes screens |
+| `authStateProvider` | `StreamProvider<User?>` | Firebase's auth state stream. Read by nothing since the notes screens were removed (2026-12-14) |
 | `currentUserProvider` | `Provider<User?>` | The signed-in user, or null while loading, on error, or signed out |
 | `currentUidProvider` | `Provider<String?>` | The user's ID, or null |
 | `signInControllerProvider` | `AsyncNotifierProvider<SignInController, void>` | Firebase sign-out; unused since 2026-10-22 |
 | `firestoreProvider` | `Provider<FirebaseFirestore>` | The Firestore instance. Override point for tests. |
 | `notesRepositoryProvider` | `Provider<NotesRepository>` | Notes data access |
-| `notesStreamProvider` | `StreamProvider<List<Note>>` | The live notes list for the current user; an empty list when signed out |
-| `noteActionsProvider` | `AsyncNotifierProvider<NoteActions, void>` | Firestore save/delete/restore; unused now |
-| `localNotesStreamProvider` | `StreamProvider<List<Note>>` | The review account's device-local notes, newest first |
-| `localNoteActionsProvider` | `AsyncNotifierProvider<LocalNoteActions, void>` | Save/delete/restore for the local notes; what the notes screens use |
+| `notesStreamProvider` | `StreamProvider<List<Note>>` | The live Firestore notes list for the current user; an empty list when signed out. Unused since 2026-12-14 |
+| `noteActionsProvider` | `AsyncNotifierProvider<NoteActions, void>` | Firestore save/delete/restore; unused since 2026-12-14 |
 | `deepLinkServiceProvider` | `Provider<DeepLinkService>` | Overridden in `main()` with the instance already observing |
 | `onboardingStoreProvider` | `Provider<OnboardingStore>` | Overridden in `main()` with the store loaded before `runApp` |
 | `installReferrerProvider` | `Provider<String?>` | The Play install referrer on the launch that read it, otherwise null. For analytics only. |
@@ -112,11 +112,19 @@ flowchart LR
 | `upiAppsProvider` | `FutureProvider<List<UpiApp>>` | The UPI apps installed on the phone |
 | `onboardingControllerProvider` | `NotifierProvider<OnboardingController, OnboardingState>` | Which stage to show, and whether this is the review account; persists every change; `refresh()` asks the server who has paid (never for the review account). Drives `AppGate`. |
 | `purchaseControllerProvider` | `AsyncNotifierProvider<PurchaseController, void>` | Starts the subscription; holds only loading/error status; `leave()` stops a wait |
+| `appUpdateControllerProvider` | `Provider<AppUpdateController>` | Google Play in-app updates as the backend's policy says; inert off Android, so tests never reach Play. Driven by the `UpdateLifecycle` widget above `AppGate` |
 | `checkoutStageProvider` | `NotifierProvider<CheckoutStageController, CheckoutStage>` | What the paywall's processing screen shows; `idle` when closed |
+| `houseLanguageProvider` | `NotifierProvider<HouseLanguageController, HouseLanguage>` | Hindi or English for the home screen, saved on the device as `house_language_v1`; the choice is in Settings |
+| `houseStringsProvider` | `Provider<HouseStrings>` | Every word of the home screen in the chosen language |
+| `houseSessionsProvider` | `AsyncNotifierProvider<HouseSessionsController, List<HouseSession>>` | The user's plots, newest first, read from `house_sessions` (row-level security returns only their own) |
+| `houseQuotaProvider` | `AsyncNotifierProvider<HouseQuotaController, HouseQuota>` | How many plans are left today; kept up to date from every answer of the server |
+| `houseActionsProvider` | `Provider<HouseActions>` | Asks the server for a plan, a change or a cost, and puts the answer into the two providers above |
 
 The two providers overridden in `main()` throw `UnimplementedError` if read without the override. Tests must override them.
 
 ### Design decisions worth knowing
+
+The first group of bullets describes the Firestore notes code, which no screen uses since 2026-12-14.
 
 - **Reads and writes are separate.** Note data always comes from `notesStreamProvider`. `noteActionsProvider` never holds notes; it only reports whether the last write is running or failed.
 - **The user ID is passed per call.** `NotesRepository` methods take `uid` as an argument and the repository holds no user state, so it can never be alive in a signed-out state.
@@ -127,8 +135,8 @@ The two providers overridden in `main()` throw `UnimplementedError` if read with
 - **Firestore writes are optimistic and not awaited by the UI.** A Firestore write future completes only when the server acknowledges it, which offline means on reconnect. Screens pop first and report failure later through a snackbar. See [03-app-flow.md](03-app-flow.md#saving-a-note).
 - **Analytics is never awaited and cannot fail.** `Analytics` methods return nothing, and the channel client swallows every error. Note writes are reported when issued, not when the server confirms them.
 - **Identity is set at code verification; the reset at log out.** `Analytics.otpVerified` identifies by the Supabase user id; the review account is never identified.
-- **The server decides who has paid.** The stage on the device is only what to show first. `OnboardingController.refresh()` asks Supabase at start, when the paywall or web page returns to the front and on "Check again", and never throws: offline, the stage stays as it was. The review account carries a flag that skips it.
-- **The backend's theme is scoped.** `BrandShell` wraps the sign-in, paywall and web page in a `Theme` and a `Title`; the review account's notes screens are shown outside `BrandShell`, so they keep the app's own violet theme from `main.dart`.
+- **The server decides who has paid.** The stage on the device is only what to show first. `OnboardingController.refresh()` asks the server at start and when the paywall comes back to the front (the return from a UPI app), and never throws: offline, the stage stays as it was. The review account carries a flag that skips it.
+- **The backend's theme is scoped.** `BrandShell` wraps the sign-in and the paywall in a `Theme` and a `Title`; the home screen is shown outside `BrandShell`, so it keeps the app's own violet theme from `main.dart`.
 - **Supabase calls are awaited.** There is no offline cache, so a screen shows a busy state until the server answers.
 - **The payment never blocks indefinitely.** The Cashfree SDK call returns as soon as the UPI app opens; the result arrives separately. Every wait in `CashfreePaymentGateway` is capped (a few seconds), `leave()` stops the wait when the user presses Back on the processing screen, and `checkLastAttempt()` catches a late approval in the background. See [09-deep-link-onboarding.md](09-deep-link-onboarding.md#payment).
 
@@ -139,10 +147,12 @@ The intent, stated in the service files, is that SDK packages stay behind the se
 | Package | Intended to be imported only by | Also imported today by |
 |---------|--------------------------------|------------------------|
 | `cloud_firestore` | [notes_repository.dart](../lib/services/notes_repository.dart) (unused now) | [note.dart](../lib/models/note.dart) for `Timestamp` and `DocumentSnapshot`; [providers.dart](../lib/providers.dart) for the instance and `FirebaseException` |
-| `firebase_auth` | services and providers | [profile_screen.dart](../lib/screens/profile_screen.dart), [errors.dart](../lib/utils/errors.dart), for the `User` and exception types |
-| `shared_preferences` | [onboarding_store.dart](../lib/services/onboarding_store.dart) | Nothing else (`LocalNotesStore` goes through `OnboardingStore`) |
+| `firebase_auth` | services and providers | [user_avatar.dart](../lib/widgets/user_avatar.dart) (unused), [errors.dart](../lib/utils/errors.dart), for the `User` and exception types |
+| `shared_preferences` | [onboarding_store.dart](../lib/services/onboarding_store.dart), [update_state_store.dart](../lib/services/update_state_store.dart) | Nothing else |
 | `supabase` | [evos_backend.dart](../lib/services/evos_backend.dart) | Nothing else |
-| `webview_flutter`, `webview_flutter_android`, `url_launcher` | [web_screen.dart](../lib/screens/onboarding/web_screen.dart) | Nothing else. A screen, not a service: the WebView is a widget |
+| `in_app_update` | [app_update_gateway.dart](../lib/services/app_update_gateway.dart) | Nothing else. Everything else sees the gateway's own types (`PlayUpdateState`, `UpdateOutcome`) |
+| `url_launcher` | [about_bottom_sheet.dart](../lib/widgets/about_bottom_sheet.dart), [legal_links.dart](../lib/widgets/legal_links.dart) | Nothing else. Opens the `tel:`, `mailto:` and `https:` links of the About sheet and the sign-in screen |
+| `share_plus` | [house_result_screen.dart](../lib/house/house_result_screen.dart) | Nothing else. Behind `houseShareProvider`, so tests can see what would be shared |
 
 For new code: screens and widgets must not call `FirebaseAuth`, `FirebaseFirestore` or Supabase directly. They go through providers.
 
@@ -150,14 +160,16 @@ For new code: screens and widgets must not call `FirebaseAuth`, `FirebaseFiresto
 
 Every error shown to a user passes through `describeError` in [errors.dart](../lib/utils/errors.dart). It unwraps Riverpod's `ProviderException`, then maps `BackendFailure`, `PaymentFailure`, `FirebaseAuthException`, `FirebaseException` and `StateError` to an `AppFailure` with a message and an optional hint. Anything else becomes "Something went wrong."
 
+The home screen's failures are worded by `houseErrorText` in [house_providers.dart](../lib/house/house_providers.dart) instead, because the house function has its own codes (`HouseFailure`).
+
 A failure during startup is shown by `_BootstrapErrorApp` in [main.dart](../lib/main.dart) instead of a blank screen.
 
 ## Testing
 
 There are two kinds of test.
 
-- **Unit tests.** [widget_test.dart](../test/widget_test.dart) has 8 tests on `Note.displayTitle`, `Note.sortKey` and `formatNoteTime`. [onboarding_logic_test.dart](../test/onboarding_logic_test.dart) has 41 on link and referrer matching, stage encoding, the mobile-number rule and `RemoteConfig` parsing. [analytics_test.dart](../test/analytics_test.dart) has 14 on `InstallSource.parse` and on which calls `Analytics` makes.
-- **Widget tests.** [onboarding_flow_test.dart](../test/onboarding_flow_test.dart) has 66 tests that pump the real `NotesApp`, including the review account's local notes, the paywall's processing screen (leave, late approval) and the frozen sign-in carousel layout. Firebase is never initialised: no reachable screen reads it. No WebView exists in a widget test, so the web page screen shows a stand-in line there. Supabase and Cashfree are replaced by the fakes in [support/harness.dart](../test/support/harness.dart). [analytics_test.dart](../test/analytics_test.dart) has 12 more that pump it with a recording `AnalyticsClient` and check the events sent. The review account's notes screens are covered by the flow tests; the Firestore path has no widget tests.
+- **Unit tests.** [widget_test.dart](../test/widget_test.dart) has 5 tests on `Note.displayTitle` and `Note.sortKey`. [onboarding_logic_test.dart](../test/onboarding_logic_test.dart) covers link and referrer matching, stage encoding, the mobile-number rule and `RemoteConfig` parsing. [phone_login_test.dart](../test/phone_login_test.dart) covers the device side of the sign-in, [house_models_test.dart](../test/house_models_test.dart) the home screen's models. [analytics_test.dart](../test/analytics_test.dart) covers `InstallSource.parse` and which calls `Analytics` makes.
+- **Widget tests.** [onboarding_flow_test.dart](../test/onboarding_flow_test.dart) pumps the real `NotesApp`: sign-in, the review account, who is asked to pay, the paywall, and restarts. [house_flow_test.dart](../test/house_flow_test.dart) covers the home screen: the form, the plan and cost, changes, History and Settings. Firebase is never initialised: no reachable screen reads it. Supabase and Cashfree are replaced by the fakes in [support/harness.dart](../test/support/harness.dart). The flutter test total is 307 (2026-12-14).
 - **End-to-end flows.** Two Maestro flows in `.maestro/flows/` drive the installed app. See [08-e2e-testing.md](08-e2e-testing.md).
 
 Controls with no visible text carry a `Semantics(identifier: ...)` so the flows can select them. The identifiers are listed in [08-e2e-testing.md](08-e2e-testing.md#how-the-flows-are-written).

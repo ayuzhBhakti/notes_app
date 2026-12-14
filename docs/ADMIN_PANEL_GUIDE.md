@@ -1,8 +1,8 @@
 # Evos Admin Panel Guide
 
-*Last updated: 31 Oct 2026*
+*Last updated: 14 Dec 2026*
 
-The admin panel lets you give each install link its own app name, logo, colours, prices, paywall words, login slides and web page. You don't need an app update. Each of these setups is called a **source**: the short tag in the link people install from, such as `filmyface`.
+The admin panel lets you give each install link its own app name, logo, colours, prices, paywall words, login slides. You don't need an app update. Each of these setups is called a **source**: the short tag in the link people install from, such as `filmyface`.
 
 ---
 
@@ -52,10 +52,10 @@ Each field shows a tag: **Default** means it's blank and uses the normal app set
 
 | Field | What it changes | Example |
 |---|---|---|
-| App name | The name on the sign-in, paywall and web page screens | `FilmyFace` |
+| App name | The name on the sign-in and paywall screens | `FilmyFace` |
 | Logo image | The logo. A link to a square image starting with `https://`. Blank shows the first letter of the name | `https://…/logo.png` |
 | Brand colour | Every screen's colours are built from this one colour | `#E11D48` |
-| Website link | The page a user opens after paying. Must start with `https://` | `https://example.com` |
+| Website link | Not used by the app since 2026-12-14: subscribers get the home screen, not a web page. The field is still saved, so leave it blank | — |
 | Trial price (today) | What the user pays today for the first 24 hours | `3` |
 | Monthly price | What is charged every month after the trial (read the [price rule](#5-rules-to-remember) first) | `299` |
 | Short tagline | One line under the paywall heading. Optional | `Unlimited movies, one price` |
@@ -113,7 +113,7 @@ The source is saved the first time the app opens after install, and it never cha
 
 1. **The phone preview** (right side of the editor) updates as you type.
    - Click any field: the preview jumps to the screen it changes and outlines that part in orange.
-   - **All screens** shows all six screens at once: Sign-in, Code, Paywall, UPI apps, Processing and Web page.
+   - **All screens** shows the screens at once: Sign-in, Code, Paywall, UPI apps, Processing and Web page. The Web page screen is no longer in the app; the preview still draws it.
    - **Dark** shows the dark theme.
    - On a small screen, use the **Preview** button to open it.
 2. **On a real phone:** install from your link on a phone with **no work or Google Workspace account** on it (such accounts make Play hide the source). Open the app and check the sign-in screen and the paywall.
@@ -142,4 +142,3 @@ Preview limits:
 | Users from my link see the normal app | The link's `utm_source` must match the **Source tag** exactly, lowercase. Test on a phone with no work account |
 | The slideshow disappeared for my source | The source has no slides of its own. Add slides under **Login slideshow** |
 | The monthly charge didn't change | See the monthly price rule in [section 5](#5-rules-to-remember) |
-| The web page shows "refused to connect" in the preview | That site blocks previews. Check it with **Open the site ↗** or in the app |

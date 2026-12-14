@@ -1,6 +1,8 @@
 # Data model
 
-Notes live in Cloud Firestore, project `notes-f36b3`. There is no local database; offline support comes from Firestore's built-in cache.
+**This describes the Firestore notes code, which no screen uses since 2026-10-22 and whose screens were removed on 2026-12-14.** The code is still in the repository (`notes_repository.dart`, `note.dart`, `firestore.rules`). The app's data now lives in Supabase: see [09-deep-link-onboarding.md](09-deep-link-onboarding.md#house-plans-backend) for the house plans, and the sign-in tables there.
+
+Notes lived in Cloud Firestore, project `notes-f36b3`. There was no local database; offline support came from Firestore's built-in cache.
 
 Deep-link onboarding keeps its data elsewhere:
 

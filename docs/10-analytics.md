@@ -33,7 +33,7 @@ All three keys are in [analytics_keys.xml](../android/app/src/main/res/values/an
 
 While a key is still its placeholder (`YOUR_MIXPANEL_TOKEN`, `YOUR_FACEBOOK_APP_ID`, `YOUR_FACEBOOK_CLIENT_TOKEN`), that SDK is never started. The Facebook SDK needs both of its keys. `AndroidManifest.xml` also sets `AutoInitEnabled` and `AutoLogAppEventsEnabled` to `false`, so an unconfigured build does not contact Facebook at all; [MetaSdk.kt](../android/app/src/main/kotlin/com/spacewire/evos/analytics/MetaSdk.kt) switches both back on once the keys are real.
 
-Use a Mixpanel project and a Facebook app made for Notes. Do not paste in another app's keys: its events would be mixed with this app's.
+Use a Mixpanel project and a Facebook app made for this app. Do not paste in another app's keys: its events would be mixed with this app's.
 
 To register the Android app in that Facebook app (App settings, Basic, Add platform, Android), give it:
 
@@ -55,7 +55,7 @@ The Facebook SDK adds the advertising-ID permission (`com.google.android.gms.per
 - **Before sign-in**, events sit under an anonymous id that Mixpanel makes for the device.
 - **When a phone sign-in code is verified**, the app identifies the person by their Supabase user ID. The phone number is never sent. This is not repeated on later app starts. mixpanel-android 8.2.4's `identify` links the device's anonymous events to that id, but **whether they join into one person depends on the project's ID management setting** (Simplified ID Merge, or the original API with ID Merge on). That has not been checked in the Mixpanel project; see [DEEPLINK_GUIDE.md](DEEPLINK_GUIDE.md#check-that-pre-login-and-post-login-events-join).
 - **Server events** use the same Supabase user ID as `distinct_id`, so they land on the same person.
-- **The review account (9931133385) is never identified.** It has no server or Firebase account, and every reviewer shares it; its events — including the notes events for its local notes — stay under the device's anonymous id.
+- **The review account (9931133385) is never identified.** It has a server session since 2026-12-14, but every reviewer shares it, so its events stay under the device's anonymous id.
 - **At log out**, Mixpanel is reset, so the next person to sign in on that phone starts clean.
 
 ## Properties on every event
@@ -78,7 +78,7 @@ Until 2026-10-31 these were `install_source` (the raw `utm_source`), `install_me
 
 ## Mixpanel events
 
-27 from the app, and 4 from the backend ([Server events](#server-events)).
+30 from the app, and 4 from the backend ([Server events](#server-events)). The five notes events are listed below but no reachable code sends them.
 
 ### Install and links
 
@@ -89,28 +89,49 @@ Until 2026-10-31 these were `install_source` (the raw `utm_source`), `install_me
 | `Deep Link Opened` | An onboarding link reached the app: at launch, while running, or as the Play Store link the app was installed from. Since 2026-10-22 a link changes nothing on screen; this is for attribution | `target`: `onboarding`. `after_install`: `true` for the Play Store link |
 | `App Opened` | Every launch, before the first screen | none |
 
+### App updates
+
+Google Play's own update screens, run by `AppUpdateController` as the backend's `update_*` settings say. Android only; never sent on a build Play does not own (debug, sideloaded), where the check fails open.
+
+| Event | When it fires | Properties |
+|-------|---------------|------------|
+| `App Update Prompted` | Play's update screen was opened | `mode`: `forced` or `optional`. `available_version_code`: the versionCode Play offers. A forced screen reopened after a back-out is not reported again |
+| `App Update Answered` | The user left Play's update screen | `mode`, `accepted`: `true` when they went through with it, `false` when they declined, backed out, or it failed |
+| `App Update Downloaded` | An optional update finished downloading in the background | none |
+
 ### Sign-out
 
 | Event | When it fires | Properties |
 |-------|---------------|------------|
-| `Signed Out` | "Log out" was confirmed on the review account's Profile screen, the only Log out left since the web page lost its app bar (2026-10-31). Mixpanel is reset right after | none |
+| `Signed Out` | "Log out" was confirmed in Settings (the Profile screen, opened from the home screen). Every signed-in account can send it. Mixpanel is reset right after | none |
 
-### Notes
+### House plans
 
-None of these carry a note's title, body or ID.
+Sent by the home screen ([house_home_screen.dart](../lib/house/house_home_screen.dart), [house_providers.dart](../lib/house/house_providers.dart)). Never the pincode, what the user wrote, or anything from the plan itself: only which step, and how it went.
 
 | Event | When it fires | Properties |
 |-------|---------------|------------|
-| `Notes List Viewed` | The notes list opens | none |
-| `Note Editor Opened` | The editor opens | `is_new`: `true` for a new note |
-| `Note Created` | A new note is saved. An empty note is discarded and sends nothing | none |
+| `House Home Viewed` | The home screen opens. Every launch of a signed-in phone | none |
+| `House History Viewed` | The History tab is opened | `plots`: how many plots are listed |
+| `House Plot Opened` | A plot is opened from History | `has_plan`, `has_cost` |
+| `House Plan Requested` | A plan, a change or a cost is sent to the server | `kind`: `naksha` (a plan), `change` (a changed plan) or `kharcha` (a cost). `new_plot`. For a new plan, also `has_notes` (wishes were written), `upper_floors`, `quality` (`basic`, `standard`, `premium`) and `scope` (`full`, `structure`, `finishing`). A change sends only `kind` |
+| `House Plan Made` | The server made the plan, change or cost | `kind`, `by_ai` (the AI wrote it, not the built-in rules), `plans_left` (plans left today). `notes_applied` when the answer says whether the wishes were used |
+| `House Plan Failed` | The request was refused or failed | `kind`, `reason`: the house error's name (`dailyLimit`, `invalidInput`, `changesUnavailable`, `changesFailed`, `changesNotApplied`, `failed`) or the backend's own error code (such as `network` or `signedOut`). Never the message |
+| `House Plan Shared` | A plan (as a picture) or a cost (as text) went to the share sheet | `kind`: `naksha` or `kharcha` |
+| `House Language Changed` | The language was changed in Settings | `language`: `hi` or `en` |
+| `Profile Viewed` | The Settings screen (the Profile screen) opens | none |
+
+### Notes (no longer sent)
+
+The notes screens were removed on 2026-12-14. The five events below remain as methods on `Analytics`, but nothing reachable calls them. None carried a note's title, body or ID.
+
+| Event | When it would fire | Properties |
+|-------|--------------------|------------|
+| `Note Created` | A new note is saved | none |
 | `Note Updated` | An existing note is saved | none |
-| `Note Deleted` | A note is deleted, from the list or the editor | none |
+| `Note Deleted` | A note is deleted | none |
 | `Note Restored` | Undo is tapped after a delete | none |
 | `Note Action Failed` | One of the four writes above was rejected | `action`: `create`, `update`, `delete`, `restore`. `reason` |
-| `Profile Viewed` | The profile screen opens | none |
-
-The four write events fire when the write is issued, not when the server confirms it, because offline that is not until the phone reconnects. A write that is later rejected sends both its own event and `Note Action Failed`.
 
 ### Onboarding
 
@@ -123,15 +144,13 @@ None of these carry the mobile number or the sign-in code.
 | `OTP Request Failed` | The code could not be sent | `reason` |
 | `OTP Verified` | The server accepted the code. The person is identified just before | `new_user`: `true` when this number had no account |
 | `OTP Verify Failed` | The code was refused, or the check could not be made | `reason` |
-| `Review Account Signed In` | The review number 9931133385 was signed in with its fixed code, onto the local notes screen. Not identified, not a Meta registration | none |
+| `Review Account Signed In` | The review number 9931133385 was signed in with its fixed code, and goes to the home screen with no paywall. Not identified, not a Meta registration | none |
 | `Paywall Viewed` | The paywall opens | none |
 | `UPI App Selected` | A different UPI app is chosen in the sheet | `upi_app`: the app's public name, such as `PhonePe` |
 | `Checkout Started` | "Try Now" is tapped with a UPI app chosen | `plan_id`, `upi_app` |
 | `Subscription Succeeded` | The server confirmed the AutoPay mandate | `plan_id`, `amount`, `currency`, `simulated` |
 | `Checkout Cancelled` | The person backed out of the UPI app | `plan_id` |
 | `Checkout Failed` | The payment failed, was still unconfirmed when the app stopped waiting, or could not be started | `plan_id`, `reason` |
-| `Web Page Viewed` | The web page screen opens, including on every later launch | `has_url`: `false` when there is no `webview_url` and "You're all set" shows instead. `config_source`: the per-source settings key (the raw `utm_source` saved as `install_source_v1`), when known. Was `install_source` until 2026-10-31, renamed so it does not overwrite the attribution super property. `web_host`: the host of the page loaded, when any (never the full URL). Together they show a misrouted source — on the wrong page, or on none — in Mixpanel |
-| `Web Page Failed` | The page's main document failed to load (not a missing image or script) | `reason`: the WebView's error type, such as `hostLookup`, `timeout`, `connect`; `unknown` when it gives none. Never the URL |
 
 - `plan_id` is the backend's `cashfree_plan_id`, or `monthly` when that row is blank.
 - `amount` is what was authorised today, the trial price (₹3 by default), not the monthly price. Later monthly debits happen on the server and are sent by the backend as `Payment Succeeded` ([Server events](#server-events)).
@@ -187,15 +206,15 @@ The ₹3 trial and the ₹299 monthly debit are two separate Meta events, sent f
 
 Every new user:
 
-`App Opened` → `Install Attributed` → `Meta Ad Attributed` (Meta ad clicks only) → `Phone Entry Viewed` → `OTP Requested` → `OTP Verified` → `Paywall Viewed` → `Checkout Started` → `Subscription Succeeded` → `Web Page Viewed`, then from the server `Payment Succeeded` (`trial`, then `auto_renewal` monthly)
+`App Opened` → `Install Attributed` → `Meta Ad Attributed` (Meta ad clicks only) → `Phone Entry Viewed` → `OTP Requested` → `OTP Verified` → `Paywall Viewed` → `Checkout Started` → `Subscription Succeeded` → `House Home Viewed`, then from the server `Payment Succeeded` (`trial`, then `auto_renewal` monthly)
 
-`Deep Link Opened` comes after `App Opened` when the install came from an onboarding link. Filter out `Review Account Signed In` sessions to keep store reviewers out of the funnel.
+`Deep Link Opened` comes after `App Opened` when the install came from an onboarding link. Filter out `Review Account Signed In` sessions to keep store reviewers, who never reach the paywall, (and `Direct Install Signed In`, sent only by versions before 2026-12-14) out of the subscription funnel.
 
 ## What has been checked
 
 - **With the real keys (2026-10-21, test phone, test-mode debug build), both services accepted every event sent.** Checked in logcat, not inside Mixpanel or Events Manager:
   - Facebook confirmed the App ID and client token belong together (a Graph API read answered with the app name "evos").
-  - Mixpanel: `App Opened`, `Install Attributed`, `Deep Link Opened`, `Phone Entry Viewed`, `OTP Requested`, `OTP Verified`, `Paywall Viewed`, `Checkout Started`, `Subscription Succeeded` (`simulated: true`), `Maintenance Viewed` (since replaced by `Web Page Viewed`), `Signed Out`, and the `identify` profile update. `/track` and `/engage` both answered `status: 1`.
+  - Mixpanel: `App Opened`, `Install Attributed`, `Deep Link Opened`, `Phone Entry Viewed`, `OTP Requested`, `OTP Verified`, `Paywall Viewed`, `Checkout Started`, `Subscription Succeeded` (`simulated: true`), `Maintenance Viewed` (since replaced by `Web Page Viewed`, itself removed on 2026-12-14), `Signed Out`, and the `identify` profile update. `/track` and `/engage` both answered `status: 1`.
   - Facebook: `fb_sdk_initialize`, `MOBILE_APP_INSTALL` (first launch after clearing data), `fb_mobile_activate_app` and `fb_mobile_initiated_checkout`, each answered `success: true`. `metaStartTrial` (named `metaSubscribe` before 2026-11-02) was correctly skipped for the simulated payment. `metaCompleteRegistration` did not fire, because test mode's `debug-user` is never a new user.
   - On the first launch after install the SDK logs `GraphRequest can't be used when Facebook SDK isn't fully initialized` about five times (see [05-setup-and-build.md](05-setup-and-build.md#logcat-errors-that-are-expected)). Harmless: the same launch then fetched the SDK settings and sent the install.
 - Debug builds log every Facebook request and App Events flush (tags `FacebookSDK.Request`, `FacebookSDK.Response`, `FacebookSDK.AppEvents`), as they already did for Mixpanel (`MixpanelAPI.*`). Logcat cuts long lines at about 4 KB, so a Mixpanel batch's event list looks truncated; the `raw size` line shows the whole batch went.
@@ -203,8 +222,8 @@ Every new user:
 - With throwaway dummy keys (2026-10-13, test phone), the earlier onboarding flow reached both SDKs. **The events were then changed** (the details-form events were replaced by the phone and code events) and that check has not been repeated: the current onboarding events are covered by widget tests in [analytics_test.dart](../test/analytics_test.dart) only.
 - A real (not simulated) `Subscription Succeeded` and `StartTrial` have never been checked against Facebook directly (only in logcat with dummy keys, 2026-10-13), and have not shipped: the app side is uncommitted.
 - **The server-side Meta `Purchase` event was hand-verified live on 2026-11-02** with a manual POST carrying a Meta test event code, after `meta_capi_access_token`/`meta_capi_dataset_id` were filled in by the owner: it caught a real bug (Meta refused the first attempt, HTTP 400 `error_subcode 2804043`, because `app_data.extinfo`'s OS-version slot was blank, which Meta's validator requires non-empty) and, once fixed (a placeholder OS version added) and `cashfree-webhook` redeployed (v5), returned `200` with `events_received: 1`. The test event code did not attach to an active Test Events session, so this one verification call landed as ordinary (non-test) data in the dataset — a single synthetic ₹299 event with a fake `anon_id` that matches no real install. Still not checked: a real Cashfree monthly debit actually reaching this code path end to end, and whether Meta's anon-id-only matching attributes the event to an ad at all.
-- **`Web Page Viewed`, `Web Page Failed` and `Review Account Signed In` (2026-10-22) have not run on a phone.** The first and last are covered by widget tests; `Web Page Failed` needs a real WebView.
-- **The notes events run only for the review account's local notes** (anonymous id). They have not been checked on a phone.
+- **The `House` events, and `Review Account Signed In` (2026-10-22) have not run on a phone.** They are covered by widget tests.
+- **The notes events are no longer sent** (see [Notes (no longer sent)](#notes-no-longer-sent)).
 
 ## Known gaps
 
@@ -214,8 +233,8 @@ Every new user:
 - An install that happened before the Mixpanel token was set keeps its attribution properties (they are stored on the phone), but its `Install Attributed` event is lost.
 - A Meta ad seen but not clicked (a view-through install) has no referrer: it counts as `organic`, with no ad.
 - Google Ads installs carry no campaign or ad names, only the click id (kept on the profile row as `gclid`) and, for some, `gad_campaignid` as `campaign_id`. Per-campaign Google numbers are in the Google Ads console.
-- Screen-view events fire when the screen is created. `Web Page Viewed` therefore fires on every launch of a subscribed phone, and `Phone Entry Viewed` on every launch of a signed-out one. Count unique users, not totals.
-- There is no event for a mobile number that fails validation, none for an error on the notes list, and none when a subscription lapses and the person is returned to the paywall.
+- Screen-view events fire when the screen is created. `House Home Viewed` therefore fires on every launch of a signed-in phone, and `Phone Entry Viewed` on every launch of a signed-out one. Count unique users, not totals.
+- There is no event for a mobile number that fails validation, and none when a subscription lapses and the person is returned to the paywall.
 - Server events are sent only once the `mixpanel_token` row is filled. Not yet run against the live project.
 - No consent screen. The Facebook SDK collects the advertising ID as soon as it is configured. Check what the markets the app ships to require before adding real keys.
 - The server-side Meta Purchase event matches on `profiles.meta_anon_id` alone (no device advertising id is sent for it); match quality depends on how well Meta's anon_id-only matching performs, which has not been assessed. `app_data.extinfo` (the Android device descriptor Meta's docs ask for) is sent with only the package name and a placeholder OS version filled in, since the backend has no other device details for an app that is closed; this may reduce match quality further.

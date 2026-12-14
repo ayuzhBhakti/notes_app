@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import type { CashfreeEnvironment } from "./cashfree.ts";
+import { isTestPhone } from "./phone_login.ts";
 
 export interface AppConfigEntry {
   key: string;
@@ -28,6 +29,12 @@ export interface ResolvedAppConfig {
   metaCapiAccessToken: string;
   /** The Meta dataset id the app is linked to in Events Manager (private row meta_capi_dataset_id). */
   metaCapiDatasetId: string;
+  /**
+   * Whether a phone is a login test number (private row phone_login_test_phones: the store-review
+   * account). Such a number has a real session and a code that is no secret, so it is never
+   * allowed to start a payment.
+   */
+  isLoginTestPhone: (phone: unknown) => boolean;
 }
 
 export function createServiceClient(): SupabaseClient {
@@ -68,6 +75,11 @@ export async function loadConfigMap(
     map[row.key] = row.value ?? "";
   }
   return map;
+}
+
+/** The trimmed value of one row, or "" when the row is missing or blank. */
+export function getConfigValue(map: AppConfigMap, key: string): string {
+  return pickString(map[key]);
 }
 
 /**
@@ -158,5 +170,6 @@ export async function loadAppConfig(
     mixpanelToken: resolve(map, "mixpanel_token"),
     metaCapiAccessToken: resolve(map, "meta_capi_access_token"),
     metaCapiDatasetId: resolve(map, "meta_capi_dataset_id"),
+    isLoginTestPhone: (phone) => isTestPhone((key) => getConfigValue(map, key), phone),
   };
 }

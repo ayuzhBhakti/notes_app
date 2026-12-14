@@ -1,5 +1,5 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createServiceClient, loadAppConfig } from "../_shared/app_config.ts";
+import { authenticatedUser } from "../_shared/user_auth.ts";
 import {
   buildPlanDetails,
   cashfreeRequest,
@@ -33,14 +33,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function createUserClient(authHeader: string) {
-  return createClient(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-    { global: { headers: { Authorization: authHeader } } },
-  );
-}
-
 function firstRecurringChargeTime(): string {
   return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 }
@@ -60,10 +52,12 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Missing authorization header" }, 401);
     }
 
-    const userClient = createUserClient(authHeader);
-    const { data: { user }, error: userError } = await userClient.auth.getUser();
-    if (userError || !user) {
-      logPayment(FN, "unauthorized", { authError: userError?.message }, "warn");
+    // Checked here, not by Supabase Auth: a session from our own login (phone-login) is one
+    // Supabase Auth has never heard of. A lookup that fails throws, and the catch answers 500,
+    // because the app reads a 401 as "signed out".
+    const user = await authenticatedUser(req);
+    if (!user) {
+      logPayment(FN, "unauthorized", {}, "warn");
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
@@ -88,6 +82,13 @@ Deno.serve(async (req) => {
       planId: config.cashfreePlanId || "(inline)",
       hasAppId: !!config.cashfreeAppId,
     });
+
+    // The store-review number signs in with a fixed code that is no secret. The app never shows
+    // it the paywall; this stops anyone else who signs in as it from starting a mandate.
+    if (config.isLoginTestPhone(user.phone)) {
+      logPayment(FN, "test_account_refused", { userId: user.id }, "warn");
+      return jsonResponse({ error: "Not available for this account", code: "test_account" }, 403);
+    }
 
     const { data: profile } = await serviceClient
       .from("profiles")

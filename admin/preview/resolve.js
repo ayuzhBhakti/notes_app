@@ -176,7 +176,7 @@ export function resolveConfig(rows) {
   const autoPayText = optional("paywall_autopay_text", "");
 
   return {
-    appName: text("app_name", "Evos"),
+    appName: text("app_name", "Ghar AI"),
     logoUrl: url("app_logo_url"),
     seedColor: parseColor(rows.theme_color) ?? DEFAULT_SEED,
     paywallTitlePrefix: optional("paywall_title_prefix", "1-Day"),

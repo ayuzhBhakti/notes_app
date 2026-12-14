@@ -13,16 +13,17 @@ flowchart TD
     Phone -- Send code --> Otp[OtpScreen]
     Otp -- Change number --> Phone
     Otp -- code verified, not subscribed --> Paywall[PaywallScreen]
-    Otp -- code verified, subscribed --> Web[WebScreen]
-    Otp -- review number 9931133385 + 123456 --> Notes[NotesListScreen, local]
-    Paywall -- server confirms the mandate --> Web
-    Web -- subscription ended --> Paywall
-    Notes -- Log out --> Phone
+    Otp -- code verified, subscribed --> Home[HouseHomeScreen]
+    Otp -- review number 9931133385 + 123456 --> Home
+    Otp -- ordinary number, direct Play install --> Home
+    Paywall -- server confirms the mandate --> Home
+    Home -- subscription ended --> Paywall
+    Home -- Settings, then Log out --> Phone
 ```
 
 `AppGate` is the single root route of the `MaterialApp`. It renders from `onboardingControllerProvider` and never navigates; nothing is pushed on top except sheets and dialogs. The details of each screen, the backend and the review account are in [09-deep-link-onboarding.md](09-deep-link-onboarding.md).
 
-The notes screens (list, editor, profile) are reached only by the review number 9931133385, and store their notes on the device through `LocalNotesStore` (no Firebase). The Firestore-backed notes path those screens used to use is still in the code but unused. Their behaviour is described at the end of this document.
+The home screen is the one place a signed-in user lands. It is reached by every signed-in stage: `web` (a subscriber) and `notes` (the review number, or an ordinary number on a direct, untracked Play Store install). The stage names are older than the home screen and are kept because signed-in phones have them saved. The web page screen and the notes screens were removed on 2026-12-14.
 
 ## Startup
 
@@ -31,64 +32,54 @@ In [main.dart](../lib/main.dart):
 1. `WidgetsFlutterBinding.ensureInitialized()`.
 2. `DeepLinkService.start()`, so it sees incoming links before the framework's own handler. Links no longer change the screen; they are reported to analytics.
 3. The `App Opened` analytics event. Mixpanel and the Facebook SDK were already started by `MainActivity`, before any Dart ran.
-4. `Firebase.initializeApp` with `DefaultFirebaseOptions.currentPlatform`. Nothing reachable uses Firebase now; it is kept while the notes screens are.
+4. `Firebase.initializeApp` with `DefaultFirebaseOptions.currentPlatform`. Nothing reachable uses Firebase now; it is kept while the Firestore notes code is.
 5. `OnboardingStore.open()`, which loads the saved stage, phone session and settings.
 6. Until Play has given a settled answer, `InstallReferrerService.fetch()` reads the Play Store install referrer, waiting at most 3 seconds, and the `Install Attributed` event is sent. For attribution only.
 7. `runApp`, with the link service, the store and the referrer passed in as provider overrides.
 
-If step 4 or 5 throws, the app runs `_BootstrapErrorApp` and shows "Evos couldn't start" with the reason. This is what happens on web and desktop, which have no Firebase options.
+`NotesApp` wraps `AppGate` in `UpdateLifecycle` ([update_lifecycle.dart](../lib/widgets/update_lifecycle.dart)). On Android it runs the update check before the first screen is routed, in parallel with reading the policy, and waits at most 2.5 seconds; a forced update holds the app behind Play's own screen. It then checks again each time the app returns to the foreground. Details and rules: [09-deep-link-onboarding.md](09-deep-link-onboarding.md#app-updates). Off Android, or on a build Play does not own, it does nothing and shows nothing.
+
+If step 4 or 5 throws, the app runs `_BootstrapErrorApp` and shows "Ghar AI couldn't start" with the reason. This is what happens on web and desktop, which have no Firebase options.
 
 Every screen and action after this reports an analytics event. They are listed in [10-analytics.md](10-analytics.md).
 
-## Notes screens (review number only, local notes)
+## Home screen (house plans)
 
-The review number 9931133385 lands here. The screens read `localNotesStreamProvider` and write through `localNoteActionsProvider` (both backed by `LocalNotesStore` in `shared_preferences`), not Firestore, and there is no Firebase user. Notes are device-local: not synced, gone when the app's data is cleared. The descriptions below are otherwise accurate; where they mention Firestore, offline cache or `createdAt` server stamping, that applied to the old Firebase path, not the local store.
+[house_home_screen.dart](../lib/house/house_home_screen.dart) is the app's home for everyone who is signed in. It is a house-planning tool: a plan is a sketch of the rooms on a plot, and a cost is an estimate of the building. It has two tabs, the form and the History. Its screens and models are in [lib/house/](../lib/house/). It uses the app's own theme, not the backend's brand.
 
-### Notes list
+**The form.** The header shows how many plans are left today (`house_quota`) and has a settings button (`house_settings_button`). The fields are:
 
-[notes_list_screen.dart](../lib/screens/notes_list_screen.dart) watches `notesStreamProvider`. A pinned bar holds the large "Notes" title and, on the same row, the user's avatar, which opens Profile; "New note" is a floating button.
+- Pincode (`house_pincode_field`), which is kept on the plan and never sent to the AI.
+- Width along the road and length from the road to the back wall, in feet, whole numbers from 10 to 200 (`house_width_field`, `house_length_field`).
+- Floors: G, then G+1 to G+3.
+- Quality: basic, standard or premium.
+- Scope: whole house, structure only, or finishing only.
+- Wishes, in free text up to 500 characters (`house_notes_field`). Optional.
 
-- **Loading:** a spinner, on first load only.
-- **Empty:** "No notes yet" and "Tap New note to write your first one."
-- **Error:** the message, a hint, and a "Try again" button that invalidates the provider.
-- **Data:** the note count, then one card per note, newest edit first.
+There are two buttons. **Make the plan** (`house_make_naksha_button`) uses one of the day's plans. **Get the building cost** (`house_get_kharcha_button`) is free.
 
-Each card ([note_tile.dart](../lib/widgets/note_tile.dart)) shows:
+**History.** The plots, newest first, up to 30. Each card shows the plot and whether it has a plan and a cost. Opening one shows its result.
 
-- **Title:** the note's title, or the first line of the body, or "Untitled note".
-- **Preview:** up to three lines of the body.
-- **Time:** "Just now", "5m ago", "3h ago", "2d ago", then a date such as "4 Mar". It reads "Saving…" while the server timestamp is unresolved.
+**The result** ([house_result_screen.dart](../lib/house/house_result_screen.dart)):
 
-### Saving a note
+- While the plan is being made, a "being made" screen is shown until the server answers. A plan still "being made" after 3 minutes is shown as failed, because the server was cut off before it finished.
+- A plan has two tabs, **Plan** and **Cost**. The plan is drawn by [naksha_view.dart](../lib/house/naksha_view.dart) with a `CustomPainter`, with the road along the bottom (`house_naksha_drawing`). A plot that has only one of the two offers the other: `house_kharcha_for_this` on the plan, `house_make_naksha_for_this` or `house_get_kharcha_for_this` on the cost.
+- **What should change?** (`house_change_button`) opens a sheet (`house_change_field`, `house_change_confirm`). The change makes a new plan for the same plot and uses one of the day's plans. It needs the AI: without a key the server refuses it.
+- **Share** (`house_share_button`) sends a plan as a PNG picture and a cost as text, through the phone's share sheet. There is no PDF.
+- Every plan carries a line saying it is a first sketch to be checked by an engineer or an architect. Every cost carries a line saying it is an estimate, not a quotation. Both lines stay.
 
-[note_editor_screen.dart](../lib/screens/note_editor_screen.dart) handles create (`note == null`) and edit. The note is passed in from the list, not re-fetched.
+The AI is asked only when the user has written wishes or asked for a change. A plain form is planned by the built-in rules and costs nothing. The server side is in [09-deep-link-onboarding.md](09-deep-link-onboarding.md#house-plans-backend).
 
-1. The user taps the round violet check button (tooltip "Save").
-2. Title and body are trimmed. If both are empty the screen pops and nothing is written.
-3. `NoteActions.save` is called and **not awaited**; the screen pops at once.
-4. Firestore writes to its local cache, so the note appears in the list immediately, marked "Saving…" until the server confirms.
-5. If the write later fails, a snackbar shows the error.
+**Test mode.** A debug build with no backend shows sample plans from [house_sample.dart](../lib/house/house_sample.dart); a release build refuses, like every other backend call.
 
-Leaving with the back button discards the edits without asking.
+## Settings and sign-out
 
-### Deleting a note
+Settings is the Profile screen ([profile_screen.dart](../lib/screens/profile_screen.dart)), opened from the home screen's settings button. It has a Language and About card and a Log out button:
 
-There are two entry points with the same result:
+- **Language**, Hindi or English (`profile_language`). Hindi is the default. The choice is saved on the device as `house_language_v1` and applies to the home screen.
+- **About Ghar AI** (`profile_about_button`) opens [about_bottom_sheet.dart](../lib/widgets/about_bottom_sheet.dart): the Ghar AI logo (`assets/brand/ghar_ai_logo.png`), the name and the version (via `package_info_plus`), then tappable rows: Call us, Email us, Terms of Service, Privacy Policy, Refund Policy, Cancellation Policy. Each opens a `tel:`, `mailto:` or `https:` link through `url_launcher`. The policy links point at the live website (`https://subtle-sopapillas-a755d8.netlify.app`). An unhandled link (no app registered, for example offline with no mail client) leaves the sheet open.
+- **Log out** is at the foot of the screen. The user confirms in a dialog. `OnboardingController.signOut` then asks the backend to end the session for every account, and `AppGate` shows the mobile-number screen.
 
-- **Swipe a card left** in the list.
-- **Tap the delete icon** in the editor, which also pops the editor.
+## Startup routing for a signed-in phone
 
-Then:
-
-1. `NoteActions.delete` is called and not awaited. The row disappears as soon as the local cache updates.
-2. A snackbar shows `Deleted "<title>"` with an **Undo** action for 6 seconds.
-3. Undo calls `NoteActions.restore`, which writes the note back under the same document ID. Both timestamps are re-stamped, so a restored note moves to the top of the list.
-
-The swipe never removes the row itself: `confirmDismiss` always returns false and the Firestore stream removes it. This avoids Flutter's "dismissed Dismissible is still part of the tree" assertion if the delete fails.
-
-### Profile and sign out
-
-[profile_screen.dart](../lib/screens/profile_screen.dart) shows a generic "Signed in" violet card (the review account has no name, email, photo or id), a card saying the notes are saved on this device, then a full-width **Log out** button.
-
-1. The user taps **Log out** and confirms in a dialog.
-2. `OnboardingController.signOut` clears the review-account state (it never had a Firebase or Supabase session) and `AppGate` shows the mobile-number screen.
+A saved stage past sign-in is shown only while the device holds a session. Without one, the app shows the mobile-number screen. The review number signs in through the server and keeps a session, so it opens the home screen at once. The rules are in [09-deep-link-onboarding.md](09-deep-link-onboarding.md#what-is-stored-on-the-device).

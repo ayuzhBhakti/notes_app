@@ -216,14 +216,11 @@ void main() {
         'Paywall Viewed',
         'Checkout Started',
         'Subscription Succeeded',
-        'Web Page Viewed',
+        'House Home Viewed',
       ]);
       expect(h.recorder.properties('Deep Link Opened'), <String, Object?>{
         'target': 'onboarding',
         'after_install': false,
-      });
-      expect(h.recorder.properties('Web Page Viewed'), <String, Object?>{
-        'has_url': false,
       });
       expect(h.recorder.properties('OTP Requested'), <String, Object?>{
         'resend': false,
@@ -397,19 +394,18 @@ void main() {
       await signIn(tester);
       await tapTryNow(tester);
 
-      expect(h.recorder.events.last, 'Web Page Viewed');
+      expect(h.recorder.events.last, 'House Home Viewed');
       expect(h.recorder.events, isNot(contains('Subscription Succeeded')));
       expect(h.recorder.otherMethods, isNot(contains('metaStartTrial')));
     });
 
-    // The web page has no Log out since 2026-10-31; the review account's
-    // Profile screen goes through the same sign-out.
+    // Log out is on the Profile screen, behind the home's settings button.
     testWidgets('logging out is tracked, then the identity is reset',
         (tester) async {
       final Harness h = await launch(tester);
       await sendCode(tester, kReviewPhone);
-      await enterCode(tester, kReviewCode);
-      await tester.tap(find.bySemanticsIdentifier('notes_profile_button'));
+      await enterCode(tester, rightCode);
+      await tester.tap(find.bySemanticsIdentifier('house_settings_button'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(OutlinedButton, 'Log out'));
       await tester.pumpAndSettle();

@@ -19,7 +19,7 @@ class LoginSlide {
 /// a complete screen.
 class RemoteConfig {
   const RemoteConfig({
-    this.appName = 'Evos',
+    this.appName = 'Ghar AI',
     this.logoUrl,
     this.seedColor = const Color(0xFF6D28D9),
     this.paywallTitlePrefix = '1-Day',

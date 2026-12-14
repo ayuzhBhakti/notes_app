@@ -1,5 +1,5 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createServiceClient, loadAppConfig } from "../_shared/app_config.ts";
+import { authenticatedUser } from "../_shared/user_auth.ts";
 import { cashfreeRequest } from "../_shared/cashfree.ts";
 import {
   isProfileAccessActive,
@@ -52,14 +52,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function createUserClient(authHeader: string) {
-  return createClient(
-    Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-    { global: { headers: { Authorization: authHeader } } },
-  );
-}
-
 function isAuthorizationSuccess(status: string | null | undefined): boolean {
   if (!status) return false;
   const normalized = status.toUpperCase();
@@ -110,10 +102,10 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Missing authorization header" }, 401);
     }
 
-    const userClient = createUserClient(authHeader);
-    const { data: { user }, error: userError } = await userClient.auth.getUser();
-    if (userError || !user) {
-      logPayment(FN, "unauthorized", { authError: userError?.message }, "warn");
+    // Checked here, not by Supabase Auth (see create-cashfree-subscription).
+    const user = await authenticatedUser(req);
+    if (!user) {
+      logPayment(FN, "unauthorized", {}, "warn");
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 

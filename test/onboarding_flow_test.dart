@@ -10,10 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/harness.dart';
 
 const String _googleSignIn = 'Continue with Google';
-const String _phoneScreen = 'Welcome to Evos';
+const String _phoneScreen = 'Welcome to Ghar AI';
 const String _codeScreen = 'Enter the code';
-const String _noPage = "You're all set";
-final Finder _webScreen = find.bySemanticsIdentifier('web_screen');
+/// The house-plan home: where everyone who is signed in ends up, whether
+/// they paid (stage `web`) or were never asked to (stage `notes`).
+final Finder _home = find.bySemanticsIdentifier('house_home');
 
 /// What a device holds after signing in and reaching [stage].
 Map<String, Object> _saved(OnboardingStage stage, {bool signedIn = true}) =>
@@ -29,9 +30,9 @@ Future<OnboardingState> _savedState() async {
 
 Future<OnboardingStage> _savedStage() async => (await _savedState()).stage;
 
-/// The review account's notes screen: log out lives on the Profile screen.
+/// Log out lives on the Profile screen, behind the home's settings button.
 Future<void> _logOutNotes(WidgetTester tester) async {
-  await tester.tap(find.bySemanticsIdentifier('notes_profile_button'));
+  await tester.tap(find.bySemanticsIdentifier('house_settings_button'));
   await tester.pumpAndSettle();
   await tester.tap(find.widgetWithText(OutlinedButton, 'Log out'));
   await tester.pumpAndSettle();
@@ -39,8 +40,6 @@ Future<void> _logOutNotes(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// The notes list the review account lands on.
-final Finder _notesScreen = find.text('Notes');
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
@@ -100,46 +99,29 @@ void main() {
   });
 
   group('review account', () {
-    testWidgets('signs in with the fixed code, without an SMS, onto notes',
-        (tester) async {
+    // Since our own login (2026-12-14) the server knows the review number: it
+    // sends no SMS, takes the fixed code, and hands back a real session. The
+    // app only decides where the number lands.
+    testWidgets('signs in through the server like any number, past the '
+        'paywall onto notes', (tester) async {
       final Harness h = await launch(tester);
 
       await sendCode(tester, kReviewPhone);
       expect(find.text(_codeScreen), findsOneWidget);
-      await enterCode(tester, kReviewCode);
+      await enterCode(tester, rightCode);
 
-      expect(_notesScreen, findsOneWidget);
-      expect(find.text('New note'), findsOneWidget);
+      expect(_home, findsOneWidget);
       expect(find.text('Try Now'), findsNothing);
-      expect(_webScreen, findsNothing);
-      expect(h.backend.codesSentTo, isEmpty);
-      expect(h.backend.isSignedIn, isFalse);
+      expect(h.backend.codesSentTo, <String>['+91$kReviewPhone']);
+      expect(h.backend.isSignedIn, isTrue);
+      // Nobody is going to charge it: the server is not asked.
+      expect(h.backend.subscriptionChecks, 0);
       expect(h.recorder.events, contains('Review Account Signed In'));
       // No account to tie events to.
       expect(h.recorder.otherMethods, isNot(contains('identify')));
       final OnboardingState saved = await _savedState();
       expect(saved.stage, OnboardingStage.notes);
       expect(saved.reviewAccount, isTrue);
-    });
-
-    testWidgets('can create a note, which is kept on the device', (tester) async {
-      await launch(tester);
-      await sendCode(tester, kReviewPhone);
-      await enterCode(tester, kReviewCode);
-
-      await tester.tap(find.text('New note'));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.bySemanticsIdentifier('note_title_field'),
-        'Groceries',
-      );
-      await tester.tap(find.bySemanticsIdentifier('note_save_button'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Groceries'), findsOneWidget);
-      // It is the local store, not Supabase, that holds it.
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('local_notes_v1'), contains('Groceries'));
     });
 
     testWidgets('any other code is wrong', (tester) async {
@@ -167,8 +149,29 @@ void main() {
       expect(h.backend.codesSentTo, <String>['+1$kReviewPhone']);
     });
 
-    testWidgets('stays on notes across a restart with no session, and the '
-        'server is not asked', (tester) async {
+    testWidgets('stays on notes across a restart, and the server is not '
+        'asked about a subscription', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'onboarding_v1': const OnboardingState(
+          stage: OnboardingStage.notes,
+          reviewAccount: true,
+        ).encode(),
+        'evos_session_v1': 'fake-session',
+      });
+
+      final Harness h = await launch(
+        tester,
+        setup: (FakeBackend b) => b.subscriptionError = BackendError.signedOut,
+      );
+
+      expect(_home, findsOneWidget);
+      expect(h.backend.subscriptionChecks, 0);
+    });
+
+    // Saved by a version before our own login, when the review number had no
+    // session at all. It signs in again, with the same number and code.
+    testWidgets('without a session it is back at the mobile number',
+        (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         'onboarding_v1': const OnboardingState(
           stage: OnboardingStage.notes,
@@ -176,30 +179,116 @@ void main() {
         ).encode(),
       });
 
-      await launch(
-        tester,
-        setup: (FakeBackend b) => b.subscriptionError = BackendError.signedOut,
-      );
+      await launch(tester);
 
-      expect(_notesScreen, findsOneWidget);
+      expect(find.text(_phoneScreen), findsOneWidget);
     });
 
-    testWidgets('Log out returns to the number without calling the server',
-        (tester) async {
+    testWidgets('Log out ends the session on the server too', (tester) async {
       final Harness h = await launch(tester);
       await sendCode(tester, kReviewPhone);
-      await enterCode(tester, kReviewCode);
+      await enterCode(tester, rightCode);
 
       await _logOutNotes(tester);
 
       expect(find.text(_phoneScreen), findsOneWidget);
-      expect(h.backend.signOuts, 0);
+      expect(h.backend.signOuts, 1);
+      expect(h.backend.isSignedIn, isFalse);
       expect(await _savedState(), isA<OnboardingState>()
           .having((OnboardingState s) => s.reviewAccount, 'review', isFalse));
     });
+
+    testWidgets('About opens a sheet with contact and legal rows, and closes',
+        (tester) async {
+      await launch(tester);
+      await sendCode(tester, kReviewPhone);
+      await enterCode(tester, rightCode);
+      await tester.tap(find.bySemanticsIdentifier('house_settings_button'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsIdentifier('profile_about_button'));
+      await tester.pumpAndSettle();
+
+      // "About Ghar AI" is both the Profile row's title and the sheet's header.
+      expect(find.text('About Ghar AI'), findsNWidgets(2));
+      expect(find.text('Ghar AI'), findsOneWidget);
+      expect(find.text('Spacewire'), findsOneWidget);
+      expect(find.text('Call us'), findsOneWidget);
+      expect(find.text('Email us'), findsOneWidget);
+      expect(find.text('Terms of Service'), findsOneWidget);
+      expect(find.text('Privacy Policy'), findsOneWidget);
+      expect(find.text('Refund Policy'), findsOneWidget);
+      expect(find.text('Cancellation Policy'), findsOneWidget);
+
+      // No app registered to handle tel/mailto/https in a widget test: this
+      // must not crash the sheet.
+      await tester.tap(find.text('Email us'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Spacewire'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsIdentifier('about_close_button'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Spacewire'), findsNothing);
+      expect(find.text('About Ghar AI'), findsOneWidget);
+      expect(find.text('Profile'), findsOneWidget);
+    });
+  });
+
+  // Only the review number skips the paywall (owner's decision, 2026-12-14).
+  // Until then an install straight from the Play Store skipped it too.
+  group('every other number is asked to pay', () {
+    for (final String? source in <String?>['google-play', 'filmyface', null]) {
+      testWidgets('installed from ${source ?? 'an unknown source'}',
+          (tester) async {
+        final Harness h = await launch(tester, installSource: source);
+
+        await signIn(tester);
+
+        expect(find.text('Try Now'), findsOneWidget);
+        expect(_home, findsNothing);
+        expect(h.backend.subscriptionChecks, greaterThan(0));
+        expect(await _savedStage(), OnboardingStage.paywall);
+      });
+    }
+
+    for (final bool paid in <bool>[false, true]) {
+      testWidgets('a phone let in free by an older version, '
+          '${paid ? 'having paid since, stays in' : 'gets the paywall'}',
+          (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'onboarding_v1': '{"stage":"notes","direct":true}',
+          'evos_session_v1': 'fake-session',
+        });
+
+        await launch(
+          tester,
+          installSource: 'google-play',
+          setup: (FakeBackend b) => b.subscribed = paid,
+        );
+
+        expect(_home, paid ? findsOneWidget : findsNothing);
+        expect(find.text('Try Now'), paid ? findsNothing : findsOneWidget);
+      });
+    }
   });
 
   group('mobile number', () {
+    testWidgets('the sign-in screen shows the Terms and Privacy consent line',
+        (tester) async {
+      await launch(tester);
+
+      expect(
+        find.textContaining(
+          'By continuing, you agree to our Terms of Service and Privacy Policy.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsIdentifier('legal_consent_text'), findsOneWidget);
+    });
+
     testWidgets('Send code stays off until the number is valid',
         (tester) async {
       final Harness h = await launch(tester);
@@ -481,7 +570,7 @@ void main() {
       // A saved config with no slides settles at once, so the form shows
       // without a carousel; the refresh then brings slides.
       SharedPreferences.setMockInitialValues(<String, Object>{
-        'evos_config_v1': '{"app_name":"Evos"}',
+        'evos_config_v1': '{"app_name":"Ghar AI"}',
       });
 
       await launch(
@@ -493,7 +582,7 @@ void main() {
       );
 
       // The late slides must not swap in the carousel layout under the user.
-      expect(find.text('Welcome to Evos'), findsOneWidget);
+      expect(find.text(_phoneScreen), findsOneWidget);
       expect(find.bySemanticsIdentifier('login_carousel'), findsNothing);
       expect(find.text('Hear every payment'), findsNothing);
     });
@@ -571,7 +660,7 @@ void main() {
 
       await signIn(tester);
 
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
       expect(find.text('Try Now'), findsNothing);
     });
   });
@@ -751,7 +840,7 @@ void main() {
       expect(find.textContaining('payment'), findsWidgets);
       await tester.pumpAndSettle();
 
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
       expect(h.gateway.paidWith, <String>['PhonePe']);
       expect(h.gateway.stages, contains(CheckoutStage.confirming));
       expect(await _savedStage(), OnboardingStage.web);
@@ -772,7 +861,7 @@ void main() {
 
       expect(find.text('Try Now'), findsOneWidget);
       expect(find.text('Getting your payment ready'), findsNothing);
-      expect(_webScreen, findsNothing);
+      expect(_home, findsNothing);
       expect(h.gateway.paidWith, isEmpty);
     });
 
@@ -788,7 +877,7 @@ void main() {
       await tapTryNow(tester);
 
       expect(h.gateway.lateChecks, 1);
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
     });
 
     testWidgets('another UPI app can be chosen', (tester) async {
@@ -835,7 +924,7 @@ void main() {
       expect(find.textContaining("The payment didn't go through."),
           findsOneWidget);
       expect(find.text('Try Now'), findsOneWidget);
-      expect(_webScreen, findsNothing);
+      expect(_home, findsNothing);
     });
 
     testWidgets('a cancelled payment stays without an error', (tester) async {
@@ -849,7 +938,7 @@ void main() {
 
       expect(find.text('Try Now'), findsOneWidget);
       expect(find.textContaining("didn't go through"), findsNothing);
-      expect(_webScreen, findsNothing);
+      expect(_home, findsNothing);
     });
 
     testWidgets('a server failure shows the code the server gave',
@@ -904,7 +993,7 @@ void main() {
 
       await tapTryNow(tester);
 
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
     });
 
     testWidgets('only a simulated gateway shows the test-mode notice',
@@ -931,124 +1020,6 @@ void main() {
       expect(find.text('Log out'), findsNothing);
     });
 
-    testWidgets('the web page is full screen: no app bar, Log out or Reload',
-        (tester) async {
-      await launch(
-        tester,
-        setup: (FakeBackend b) => b.config = <String, String>{
-          'webview_url': 'https://app.example.com/',
-        },
-      );
-      await signIn(tester);
-      await tapTryNow(tester);
-
-      expect(find.bySemanticsIdentifier('web_screen'), findsOneWidget);
-      expect(find.byType(AppBar), findsNothing);
-      expect(find.text('Log out'), findsNothing);
-      expect(find.byTooltip('Reload'), findsNothing);
-      expect(find.byTooltip('More'), findsNothing);
-    });
-  });
-
-  group('web page', () {
-    testWidgets('with no URL from the backend, says it is not ready',
-        (tester) async {
-      SharedPreferences.setMockInitialValues(_saved(OnboardingStage.web));
-      final Harness h = await launch(
-        tester,
-        setup: (FakeBackend b) => b.subscribed = true,
-      );
-
-      expect(find.text(_noPage), findsOneWidget);
-      expect(h.recorder.properties('Web Page Viewed')['has_url'], false);
-    });
-
-    testWidgets('Check again picks up a URL set meanwhile', (tester) async {
-      SharedPreferences.setMockInitialValues(_saved(OnboardingStage.web));
-      final Harness h = await launch(
-        tester,
-        setup: (FakeBackend b) => b.subscribed = true,
-      );
-
-      await tester.tap(find.text('Check again'));
-      await tester.pumpAndSettle();
-      expect(find.text('Nothing new yet. Check back later.'), findsOneWidget);
-      // Let the message go: it sits over the button.
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-
-      h.backend.config = <String, String>{
-        'webview_url': 'https://app.example.com/',
-      };
-      await tester.tap(find.text('Check again'));
-      await tester.pumpAndSettle();
-
-      expect(find.text(_noPage), findsNothing);
-      // No WebView exists in a widget test; on a phone the page shows here.
-      expect(find.text('This page cannot be shown on this device.'),
-          findsOneWidget);
-      expect(find.byType(AppBar), findsNothing);
-    });
-
-    testWidgets('a URL that is not https is not loaded', (tester) async {
-      SharedPreferences.setMockInitialValues(_saved(OnboardingStage.web));
-      await launch(
-        tester,
-        setup: (FakeBackend b) => b
-          ..subscribed = true
-          ..config = <String, String>{'webview_url': 'http://app.example.com/'},
-      );
-
-      expect(find.text(_noPage), findsOneWidget);
-    });
-
-    testWidgets("a tagged source gets that source's page, not the global one",
-        (tester) async {
-      SharedPreferences.setMockInitialValues(_saved(OnboardingStage.web));
-      final Harness h = await launch(
-        tester,
-        installSource: 'filmyface',
-        setup: (FakeBackend b) => b
-          ..subscribed = true
-          ..config = <String, String>{
-            'webview_url': 'https://default.example.com/',
-          }
-          ..webUrlBySource = <String, String>{
-            'filmyface': 'https://filmyface.example.com/evos',
-          },
-      );
-
-      // No WebView renders in a test, so a present page shows this instead of
-      // the "all set" screen; the cached config proves which URL it is.
-      expect(find.text(_noPage), findsNothing);
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('evos_config_v1'),
-          contains('filmyface.example.com'));
-      // The source is on the view event so a misroute is visible in Mixpanel.
-      expect(h.recorder.properties('Web Page Viewed')['config_source'],
-          'filmyface');
-    });
-
-    testWidgets('without a source, the global web page is used',
-        (tester) async {
-      SharedPreferences.setMockInitialValues(_saved(OnboardingStage.web));
-      await launch(
-        tester,
-        setup: (FakeBackend b) => b
-          ..subscribed = true
-          ..config = <String, String>{
-            'webview_url': 'https://default.example.com/',
-          }
-          ..webUrlBySource = <String, String>{
-            'filmyface': 'https://filmyface.example.com/evos',
-          },
-      );
-
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      expect(
-          prefs.getString('evos_config_v1'), contains('default.example.com'));
-      expect(prefs.getString('evos_config_v1'), isNot(contains('filmyface')));
-    });
   });
 
   group('restart', () {
@@ -1069,7 +1040,7 @@ void main() {
 
       await launch(tester, setup: (FakeBackend b) => b.subscribed = true);
 
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
     });
 
     testWidgets('a device that was on the notes app signs in by phone',
@@ -1139,7 +1110,7 @@ void main() {
 
       await launch(tester, setup: (FakeBackend b) => b.subscribed = true);
 
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
     });
 
     testWidgets('offline, a subscriber is not sent back to the paywall',
@@ -1155,7 +1126,7 @@ void main() {
           ..subscriptionError = BackendError.network,
       );
 
-      expect(_webScreen, findsOneWidget);
+      expect(_home, findsOneWidget);
     });
 
     testWidgets('a sign-in the server no longer accepts signs in again',

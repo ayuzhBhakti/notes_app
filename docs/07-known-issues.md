@@ -6,43 +6,46 @@ When an item is fixed, delete it here and record the fix in [ai/TASK_LOG.md](ai/
 
 ## Suspected bugs
 
-Bugs 2 and 3 are in the notes screens, which only the review number 9931133385 reaches ([below](#notes-screens-unreachable)). Bug 3 (the 20,000-character cap) was a Firestore-rule limit and does not apply to the local store, which has no length cap.
+Everything here comes from reading the code. Confirm each one before fixing it.
 
-### 2. Failure snackbars may never appear after a screen has popped
-
-In [note_editor_screen.dart](../lib/screens/note_editor_screen.dart), the `.then` callback after `save` and `delete` calls `ref.read(noteActionsProvider)` after the editor has popped and its state is disposed. If Riverpod rejects `ref` use after disposal, the callback throws and the "Save failed" snackbar is never shown. The same pattern is in `_deleteWithUndo` in [notes_list_screen.dart](../lib/screens/notes_list_screen.dart), where it matters less because the list stays mounted.
-
-Likely fix: have `NoteActions` methods return the error, or capture the `ProviderContainer` before the async gap.
-
-### 3. A body longer than 20,000 characters fails with a misleading message
-
-The rules cap `body` at 20,000 characters, but the body field in the editor has no limit. A longer note appears in the list, then disappears when the server rejects it, and the snackbar says "You do not have permission to do that."
-
-### 4. One launch showed a black screen for over a minute
+### 1. One launch showed a black screen for over a minute
 
 On 2026-10-01, the first launch after a fresh install, with the phone's lock screen just dismissed, stayed black for at least 80 seconds. The Dart VM had started but Firebase initialisation never logged. Six later launches on the same device were normal, so it has not been reproduced and the cause is unknown.
+
+(Bugs 2 and 3 in earlier versions of this file were in the notes editor and list, which were removed on 2026-12-14.)
 
 ## App id change
 
 | Item | Detail |
 |------|--------|
-| Firebase Android app | Registered as `com.spacewire.notes` only. Matters only if the notes screens come back with a Firebase sign-in. |
+| Firebase Android app | Registered as `com.spacewire.notes` only. Matters only if Firebase comes back for notes. |
 | Firebase iOS app | Registered as `com.spacewire.notes`; the Xcode bundle id is now `com.spacewire.evos`. Matters only once iOS is built. |
 | Cashfree app whitelisting | If Cashfree's production UPI intent needs the app's package whitelisted, it must be `com.spacewire.evos`. Unchecked. |
 
-## Phone sign-in, paywall and web page (changed 2026-10-22)
+## Sign-in, paywall and home screen (changed 2026-12-14)
+
+The 2026-12-14 backend was pushed and deployed on 2026-12-14: both migrations, `phone-login` v1 (v2 the same day), `house-generate` v1, `create-cashfree-subscription` v4, `verify-cashfree-subscription` v3. The login is switched on for everyone. The app with this code has not been released; it passed the review-account flow on the test phone against the live backend (sign-in, plan, cost, restart, log out). No real SMS to an ordinary number has been seen yet. No real Claude call has been made (no key set).
 
 | Item | Detail |
 |------|--------|
-| `webview_url` is not on the server | Migration `20261022120000_webview_url.sql` adds the row (blank, public). It has not been pushed: that needs the owner's go-ahead. Until it is pushed and filled with an https URL, subscribers and the review account see "You're all set" in place of the page. |
-| Store listing and website describe the notes app | Since 2026-10-22 every user signs in by phone, meets the paywall and, once subscribed, gets the web page. The Play listing, the screenshots and `website/` still describe a free notes app. They must describe the subscription and the web page before release, or the listing misrepresents the app. Not done because what the web page offers is not known here. |
-| Review account sees a different app — declare it | <a id="notes-screens-unreachable"></a>9931133385 with the code 123456 skips the SMS and the paywall and opens the notes screen; every other number gets the paywall and web page. This is the owner's explicit decision (2026-10-22). **If this number is given to Google Play reviewers, the fact that reviewers see a notes app while buyers get a paywalled web page is what Play's Deceptive Behavior (cloaking) policy can flag** — possible rejection or account action. Declare the number under Play Console → App content → App access. It is checked on the device, works in any build, needs nothing on the server, and anyone who learns it gets the notes app free. |
-| Review notes are local-only | The review account's notes use `LocalNotesStore` (`shared_preferences`), not Firestore. They are not synced, not backed up, and are deleted when the app's data is cleared. There is no length cap and no "Saving…" state. |
-| Firebase notes path unused | The Firestore-backed notes code (`notesStreamProvider`, `NoteActions`, `NotesRepository`, `AuthService`, `firestore.rules`, the Firebase start-up) is still present but no screen uses it. Open: delete it, or bring the real notes app back for everyone (which needs a sign-in Firestore accepts). |
-| Web page: no file upload | A page's `<input type="file">` does nothing. It needs a file picker plugin, which was not added. |
-| Web page: no camera, microphone or location | Permission requests from the page are denied (the WebView default). Granting them needs the Android permissions in the manifest and a runtime prompt. |
-| Web page: `intent://` links | Only links whose scheme `url_launcher` can open (tel:, mailto:, upi:, whatsapp:, https in another app) leave the WebView. `intent://` links are passed to `url_launcher` too and usually fail silently. |
-| Web page never seen on a phone | The WebView screen is covered by widget tests only, where no WebView exists. The test phone has the Play-signed build installed, and a debug build cannot replace it without uninstalling it. |
+| 2026-12-14 backend is live, two things unseen | Both migrations are pushed and the four functions deployed (2026-12-14), checked from outside: each refuses a call with no or a forged token. `PHONE_LOGIN_JWT_SECRET` was set on 2026-12-14 and the login checked end to end with the review number (the Data API and the gateway both accept its tokens). The phone run with the review number passed and `phone_login_enabled` is `true`. **Not seen: a real SMS reaching an ordinary number.** **Not checked: a real signed-in user of an app version already installed starting a payment through the redeployed `create-cashfree-subscription`** (its caller check now runs in the function: the project signs with ES256, the public key is published, and the new session check saw all 751 live sessions as alive, but no real request has gone through). The project has no `pg_cron`, so the daily clean-up of old login codes and ended sessions is not scheduled: run `select public.phone_login_cleanup()` by hand now and then, or enable `pg_cron` and schedule it. Rollout order: [09-deep-link-onboarding.md](09-deep-link-onboarding.md#setting-up-the-backend). |
+| Phone sign-in: the old path is still live | `sms-hook` and Supabase Auth stay for app versions already installed. A build that signs in through `phone-login` gets a session in Supabase's token shape, signed with `PHONE_LOGIN_JWT_SECRET`. Set that secret before the first sign-in or nothing signs in. |
+| Phone sign-in: not run | The device side ([phone_login.dart](../lib/services/phone_login.dart)) and the function are covered by unit and fake tests only. The limits (30 s cooldown, 5 codes an hour and 10 a day per phone, 20 an hour per network, the hourly cap row `phone_login_hourly_cap`, 5 wrong codes) are not tried against the live project. |
+| Nine house rates are placeholders | `house_rates` holds nine rupee-per-square-foot rates (quality by scope): `basic` 1500/850/650, `standard` 1900/1050/850, `premium` 2600/1350/1250. The owner must replace them before any cost is shown to a user. |
+| The plan is a concept sketch | The packer lays rooms in bands from the road to the back, with stairs in one front corner on every floor and one door into each room. It has no corridors, setbacks, structural or vastu rules, and rooms fill the whole plot. Each plan says so, and an engineer or architect must check it. |
+| No PDF export | A plan is shared as a PNG picture and a cost as text, through the share sheet. |
+| Built-up area is plot area times floors | The cost uses plot width times depth times floors, not a measured built-up area. The total is rounded to 1,000 rupees with a ±10% range. |
+| Daily limits leak at the edges | A plan refunded after a failure just after Indian midnight lands on the new day. The 40-plots-a-day cap on free cost sheets can be passed by a few people with parallel requests. |
+| A killed function leaves a plan "being made" | If the function is killed mid-request, the plan stays "being made" on the server and the day's plan is spent. The app shows it as failed after 3 minutes, but the plan is not refunded. |
+| A plan is not given back after a failed change | When the AI answers but nothing can be drawn (`changes_not_applied`), the plan is not given back. This is by design, so the wording of a request cannot be used to make free paid AI calls. |
+| The review number's code is in the repository | The number and code are in the migration and the private `app_config` rows, so anyone who reads the repository can sign in as that number. It can make plans, one of the day's three, but `create-cashfree-subscription` refuses it (`test_account`), so it cannot start a payment. |
+| Tokens are kept in `shared_preferences` | As the Supabase session was. Not encrypted at rest. |
+| Store listing, website and privacy policy describe the old app | The Play listing, the screenshots, `website/` and the privacy policy still describe a notes app and a web page. They must describe the house-plan tool and the subscription before release. The privacy policy must name what is now processed: the form's contents and any wishes go to our server, and, when wishes or a change are written, to Anthropic's API. The pincode is not sent to the AI. The microphone and audio wording from the removed voice bridge must come out. |
+| The name and the listing are the owner's | The app is named Ghar AI (since 2026-12-14; new logo and icons the same day, not checked for similar trademarks) and is now a house-planning tool. Whether the store name, listing and icon change is the owner's decision. |
+| Play review: the review number skips the paywall | <a id="notes-screens-unreachable"></a>9931133385 with the code 123456 signs in and goes straight to the home screen, with no paywall. Ordinary numbers on a direct, untracked Play install do too (2026-11-03). Subscribers see the paywall first. If reviewers are given the number, that difference is what Play's Deceptive Behavior (cloaking) policy can flag. Declare the number under Play Console → App content → App access. Owner's decision (2026-10-22, repeated). |
+| App updates: not tried against real Play screens | Built and unit-tested (decision rules, controller with a fake Play); a debug build on the test phone failed open correctly (`ERROR_APP_NOT_OWNED`, 2026-11-04). The forced and optional screens themselves need a Play-installed build: see "Roll out" in [09-deep-link-onboarding.md](09-deep-link-onboarding.md#app-updates). The migration with the two settings is pushed (2026-11-04), both at their inert defaults |
+| App updates: a forced update can open over a payment return | A forced check runs on every return to the foreground, including the return from a UPI app mid-payment, and a forced update always wins (owner's spec, 2026-11-04). Raise `update_min_version_code` only when that is acceptable |
+| <a id="firebase-notes-path-unused"></a>Firebase notes path unused | The Firestore-backed notes code (`notesStreamProvider`, `NoteActions`, `NotesRepository`, `AuthService`, `firestore.rules`, the Firebase start-up) is still present, and no screen uses it since 2026-12-14. Open: delete it, or bring a notes app back for everyone (which needs a sign-in Firestore accepts). |
 
 ## Deep-link onboarding
 
@@ -73,8 +76,8 @@ Unfinished parts of [10-analytics.md](10-analytics.md); its "Known gaps" section
 | Item | Detail |
 |------|--------|
 | Not yet seen in the dashboards | Keys were added 2026-10-21 and both services accepted the onboarding events from the test phone (logcat). Nobody has yet looked at them inside Mixpanel or Facebook Events Manager. |
-| Notes events never run | The eight notes events have call sites in screens no route reaches. The Google sign-in events were removed on 2026-10-22. |
-| Web page events never seen | `Web Page Viewed`, `Web Page Failed` and `Review Account Signed In` (2026-10-22) are covered by widget tests only. |
+| Notes events never sent | `Note Created`, `Note Updated`, `Note Deleted`, `Note Restored` and `Note Action Failed` remain as methods on `Analytics`, but nothing reachable calls them since the notes screens were removed on 2026-12-14. |
+| House and sign-in events not seen on a phone | `House Home Viewed`, `House Plan Requested`/`Made`/`Failed`, `House Plan Shared` and the other `House` events (2026-12-14), and `Review Account Signed In`, are covered by widget tests only. |
 | iOS sends nothing | The SDKs are wired on Android only. |
 | No consent screen | The Facebook SDK collects the advertising ID once configured. Play's advertising-ID declaration must now say yes. |
 | Debug and release share a project | Test runs are mixed in with real users. The 2026-10-21 check already put test-mode events (person `debug-user`, `simulated: true`) into both. |
@@ -97,14 +100,10 @@ Unfinished parts of [10-analytics.md](10-analytics.md); its "Known gaps" section
 
 | Gap | Detail |
 |-----|--------|
-| No unsaved-changes guard | Leaving the editor with the back button discards edits silently. |
-| No pagination | `watchNotes` loads every note. Fine for personal use, slow for thousands of notes. |
-| Shared action state | `NoteActions` has one `AsyncValue` for all saves and deletes. Two writes in flight overwrite each other's status, and an error stays in state until the next action. |
-| Undo re-stamps `createdAt` | Accepted on purpose; nothing displays `createdAt`. It matters if a "created" date is ever shown. |
 | No account deletion or data export in the app | Only log out exists. The website's `delete-user-data.html` takes deletion requests by email, which satisfies Play's web-link requirement, but someone has to act on them by hand in Firebase and Supabase. |
 | Release signing | Release builds use the debug key. A real keystore and its SHA-1 in Firebase are needed before publishing. |
 | Rules are published by hand | The repository file can drift from the live rules. No emulator tests cover the rules. |
-| Test coverage | The notes screens (list, editor, profile) have no widget or provider tests. Onboarding is covered; the WebView itself cannot be, as no WebView exists in a widget test. |
+| Test coverage | The Firestore notes path has no tests. Sign-in, the paywall and the home screen are covered by widget tests with fakes; the real Play install referrer, the Cashfree sheet and the Maestro flows on a device are not run here. |
 | No CI | Nothing runs `flutter analyze`, `flutter test` or the Maestro flows automatically. |
 | Unconfigured platforms | Web, macOS, Windows and Linux folders exist but the app cannot start on them. |
 | iOS build unverified | Never built on this machine. |

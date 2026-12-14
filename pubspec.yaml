@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.5+6
+version: 1.0.8+9
 
 environment:
   sdk: ^3.13.2
@@ -53,14 +53,12 @@ dependencies:
   # The paywall's preview video (ExoPlayer on Android). The URL comes from the
   # backend's app_config row paywall_video_url.
   video_player: ^2.11.1
-  # The screen a subscriber lands on. The URL is the backend's app_config row
-  # webview_url. webview_flutter_android is direct because the screen sets
-  # Android-only options (text zoom, media autoplay, third-party cookies).
-  webview_flutter: ^4.14.1
-  webview_flutter_android: ^4.14.1
-  # Opens links the web page points outside the web (tel:, mailto:, upi:,
-  # whatsapp:) in the app that handles them.
+  # Opens the About sheet's rows (tel:, mailto:, the policy pages) in the app
+  # that handles them.
   url_launcher: ^6.3.2
+  package_info_plus: ^10.2.2
+  in_app_update: 5.0.0
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:
@@ -98,10 +96,9 @@ flutter:
         - asset: assets/fonts/Poppins-Bold.ttf
           weight: 700
 
-  # To add assets to your application, add an assets section, like this:
-  # assets:
-  #   - images/a_dot_burr.jpeg
-  #   - images/a_dot_ham.jpeg
+  # The Buddhi AI logo for the About sheet, made by tool/app_icon/make_icons.sh.
+  assets:
+    - assets/brand/ghar_ai_logo.png
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

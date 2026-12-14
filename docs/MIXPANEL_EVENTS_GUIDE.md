@@ -1,8 +1,8 @@
 # Evos Mixpanel Events Guide
 
-*Last updated: 31 Oct 2026*
+*Last updated: 14 Dec 2026*
 
-Evos sends every step of a user's journey to Mixpanel, from install to monthly payment. Every event carries the ad the user came from. The **app** sends 27 events and the **server** sends 4 more. Mixpanel never receives a phone number, a sign-in code, or note text.
+Evos sends every step of a user's journey to Mixpanel, from install to monthly payment. Every event carries the ad the user came from. The **app** sends 30 events and the **server** sends 4 more. Mixpanel never receives a phone number, a sign-in code, or note text.
 
 The full technical list is in [10-analytics.md](10-analytics.md). Making campaign links is in [DEEPLINK_GUIDE.md](DEEPLINK_GUIDE.md).
 
@@ -17,7 +17,7 @@ The full technical list is in [10-analytics.md](10-analytics.md). Making campaig
   ┌──────────────────┐   events from the phone    ┌────────────┐
   │    Evos app      │ ─────────────────────────► │            │
   │ (sign-in, paywall│                            │  Mixpanel  │
-  │  web page)       │                            │            │
+  │  home screen)    │                            │            │
   └────────┬─────────┘                            └────────────┘
            │ saves "which ad" on the user's row          ▲
            ▼                                             │
@@ -48,7 +48,7 @@ The main events in the order a new user sends them:
 | 8 | `Checkout Started` (tapped "Try Now") | App |
 | 9 | `Subscription Succeeded` (₹3 trial approved) | App |
 | 10 | `Payment Succeeded`, `payment_type` = `trial` | Server |
-| 11 | `Web Page Viewed` | App |
+| 11 | `House Home Viewed` | App |
 | 12 | `Payment Succeeded`, `payment_type` = `auto_renewal` (each month) | Server |
 
 ---
@@ -102,6 +102,9 @@ These are the user's **latest** ad. If they later open a link with a different c
 | `OTP Verified` | The code was right; the user is now identified | `new_user` |
 | `OTP Verify Failed` | The code was wrong, or could not be checked | `reason` |
 | `Review Account Signed In` | The Play review number signed in (not a real user) | — |
+| `App Update Prompted` | Google Play's update screen was shown (`forced` = must update, `optional` = background update) | `mode`, `available_version_code` |
+| `App Update Answered` | The user left Play's update screen | `mode`, `accepted` (yes/no) |
+| `App Update Downloaded` | An optional update finished downloading | — |
 
 ### Paywall and payment
 
@@ -114,18 +117,24 @@ These are the user's **latest** ad. If they later open a link with a different c
 | `Checkout Cancelled` | The user backed out of the UPI app | `plan_id` |
 | `Checkout Failed` | The payment failed or could not start | `plan_id`, `reason` |
 
-### Web page
+### House plans (the home screen)
+
+Everyone who is signed in sees the home screen. The events never carry the pincode, what the user wrote, or anything from the plan.
 
 | Event | When it fires | Useful properties |
 |---|---|---|
-| `Web Page Viewed` | The web page screen opens (on every launch for a subscriber) | `has_url`, `config_source` (the partner tag), `web_host` |
-| `Web Page Failed` | The web page could not load | `reason` (e.g. `timeout`) |
+| `House Home Viewed` | The home screen opens, on every launch of a signed-in phone | — |
+| `House History Viewed` | The History tab is opened | `plots` |
+| `House Plot Opened` | A plot is opened from History | `has_plan`, `has_cost` |
+| `House Plan Requested` | A plan, a change or a cost is asked for | `kind`: `naksha`, `change` or `kharcha`; `new_plot` |
+| `House Plan Made` | The server made it | `kind`, `by_ai`, `plans_left` |
+| `House Plan Failed` | It was refused or failed | `kind`, `reason` (a short code, such as `dailyLimit`) |
+| `House Plan Shared` | A plan or a cost was shared | `kind`: `naksha` or `kharcha` |
+| `House Language Changed` | The language was changed in Settings | `language`: `hi` or `en` |
 
-### Review account only
+### Settings and notes
 
-The Play review number opens a small notes screen. These events come only from it, so they are not real users:
-
-`Notes List Viewed`, `Note Editor Opened`, `Note Created`, `Note Updated`, `Note Deleted`, `Note Restored`, `Note Action Failed`, `Profile Viewed`, `Signed Out`.
+`Profile Viewed` (the Settings screen) and `Signed Out` (Log out) come from every signed-in account. The five notes events (`Note Created`, `Note Updated`, `Note Deleted`, `Note Restored`, `Note Action Failed`) were removed from the app's screens on 2026-12-14 and are no longer sent.
 
 ---
 
@@ -201,7 +210,7 @@ Conversion window: 30 days. Breakdown: `utm_content`. Use a date range at least 
 
 ## 8. Rules and things to watch out for
 
-- **Count unique users, not totals.** Screen events fire on every visit; `Web Page Viewed` fires on every launch for a subscriber.
+- **Count unique users, not totals.** Screen events fire on every visit; `House Home Viewed` fires on every launch for a signed-in user.
 - **The trial appears twice:** `Subscription Succeeded` (app) and `Payment Succeeded` with `trial` (server). Use one or the other, not both.
 - **Hide test traffic.** Filter out `simulated` = `true`, the `Review Account Signed In` users, and links tagged `utm_source` = `qa_test`.
 - **Start funnels at `OTP Verified`** until the identity check below is done. A funnel that starts before sign-in may look broken (close to 0%) if Mixpanel doesn't join the user's two halves.

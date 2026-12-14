@@ -138,11 +138,6 @@ class Analytics {
 
   // ---- Notes ----
 
-  void notesListViewed() => _track('Notes List Viewed');
-
-  void noteEditorOpened({required bool isNew}) =>
-      _track('Note Editor Opened', <String, Object>{'is_new': isNew});
-
   void noteCreated() => _track('Note Created');
 
   void noteUpdated() => _track('Note Updated');
@@ -190,6 +185,24 @@ class Analytics {
   /// The store-review number signed in. No `identify`: it has no server
   /// account, and every reviewer shares it.
   void reviewAccountSignedIn() => _track('Review Account Signed In');
+
+  /// Play's own update screen was opened. [mode] is `forced` or `optional`.
+  void appUpdatePrompted(String mode, int availableVersionCode) =>
+      _track('App Update Prompted', <String, Object>{
+        'mode': mode,
+        'available_version_code': availableVersionCode,
+      });
+
+  /// The user's answer to Play's update screen: [accepted] is false when they
+  /// declined or backed out.
+  void appUpdateAnswered(String mode, bool accepted) =>
+      _track('App Update Answered', <String, Object>{
+        'mode': mode,
+        'accepted': accepted,
+      });
+
+  /// An optional update finished downloading in the background.
+  void appUpdateDownloaded() => _track('App Update Downloaded');
 
   void paywallViewed() => _track('Paywall Viewed');
 
@@ -249,29 +262,43 @@ class Analytics {
     <String, Object>{'plan_id': planId, 'reason': reason},
   );
 
-  /// The web page screen opened. [hasUrl] is false when the backend has no
-  /// `webview_url`, and a "come back soon" screen showed instead. [source] is
-  /// the per-source settings key (`install_source_v1`, the raw `utm_source`)
-  /// and [webHost] the host of the page actually loaded (never the full URL):
-  /// together they make a misrouted source — landing on the wrong page, or on
-  /// none — visible in Mixpanel instead of failing silently. Sent as
-  /// `config_source`, because `install_source` is the attribution super
-  /// property.
-  void webPageViewed({
-    required bool hasUrl,
-    String? source,
-    String? webHost,
-  }) =>
-      _track('Web Page Viewed', <String, Object>{
-        'has_url': hasUrl,
-        if (source != null && source.isNotEmpty) 'config_source': source,
-        if (webHost != null && webHost.isNotEmpty) 'web_host': webHost,
+  // ---- House plans (the home screen) ----
+  //
+  // Never the pincode, what the user wrote, or anything from the plan itself:
+  // only which step, and how it went.
+
+  void houseHomeViewed() => _track('House Home Viewed');
+
+  void houseHistoryViewed({required int plots}) =>
+      _track('House History Viewed', <String, Object>{'plots': plots});
+
+  void housePlotOpened({required bool hasPlan, required bool hasCost}) =>
+      _track('House Plot Opened', <String, Object>{
+        'has_plan': hasPlan,
+        'has_cost': hasCost,
       });
 
-  /// The web page's main document failed to load. [reason] is the WebView's
-  /// error type, such as `hostLookup`; never the URL or a message.
-  void webPageFailed(String reason) =>
-      _track('Web Page Failed', <String, Object>{'reason': reason});
+  /// [kind] is `naksha` (a plan), `change` (a plan changed) or `kharcha`
+  /// (a cost).
+  void houseRequested(String kind, Map<String, Object> details) =>
+      _track('House Plan Requested', <String, Object>{'kind': kind, ...details});
+
+  void houseMade(String kind, Map<String, Object> details) =>
+      _track('House Plan Made', <String, Object>{'kind': kind, ...details});
+
+  void houseFailed(String kind, String reason) => _track(
+        'House Plan Failed',
+        <String, Object>{'kind': kind, 'reason': reason},
+      );
+
+  /// [kind] is `naksha` or `kharcha`.
+  void houseShared(String kind) =>
+      _track('House Plan Shared', <String, Object>{'kind': kind});
+
+  void houseLanguageChanged(String language) => _track(
+        'House Language Changed',
+        <String, Object>{'language': language},
+      );
 
   // ----
 

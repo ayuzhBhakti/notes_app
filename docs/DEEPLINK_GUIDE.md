@@ -13,7 +13,7 @@ This guide covers how Evos learns which ad or link brought each user, how to mak
 | Know which Meta ad a user came from | Nothing to set up once this is released and the key is set. The app reads it automatically for every Meta ad-click install ([section 3](#meta-facebook--instagram-ads)). |
 | See which ad brings the most ₹3 trials | Mixpanel funnel **OTP Verified → Checkout Started → Subscription Succeeded**, broken down by `utm_content` ([Funnel A](#funnel-a--which-ad-brings-3-trials)). |
 | Make a link for YouTube, WhatsApp, influencers or SMS | Use a Play Store link with `referrer=` ([section 3](#any-other-channel-youtube-whatsapp-influencers-sms)). |
-| Give a partner its own name, logo, price or web page | Add a `webview_sources` row whose `source` is the partner's `utm_source` ([section 2](#2-utm_source-also-picks-the-apps-look-and-price)). |
+| Give a partner its own name, logo or price | Add a `webview_sources` row whose `source` is the partner's `utm_source` ([section 2](#2-utm_source-also-picks-the-apps-look-and-price)). |
 | See one user's full journey | Find their user id in Supabase, then search it in Mixpanel → Users ([section 6](#see-one-users-journey)). |
 | Count users, trials and paid subscribers per ad with SQL | Query the `profiles` table ([section 6](#from-the-database)). |
 
@@ -29,7 +29,7 @@ In Evos a link **does not open a particular screen**. Everyone goes through the 
 Install (or app opened from a link)
   → mobile number → SMS code
   → paywall → ₹3 trial (UPI AutoPay)
-  → the web page
+  → the home screen (plans and building costs)
 ```
 
 A link has two jobs here:
@@ -50,7 +50,7 @@ The four ways a user arrives:
 
 ## 2. `utm_source` also picks the app's look and price
 
-The `utm_source` an install arrives with (lowercased) is saved on the phone and looked up in the `webview_sources` table. A matching row can change the app's name, logo, colour, paywall text, login slides, web page, plan and price for that user. No match means the normal settings.
+The `utm_source` an install arrives with (lowercased) is saved on the phone and looked up in the `webview_sources` table. A matching row can change the app's name, logo, colour, paywall text, login slides, plan and price for that user. No match means the normal settings.
 
 - Keep `utm_source` **lowercase, one word, no spaces** (`filmyface`, not `Filmy Face`).
 - A **Meta ad install arrives as `apps.facebook.com`** (or `apps.instagram.com`), not `meta` or `facebook`. A `webview_sources` row named `facebook` therefore does **not** match Meta ad installs today. To give Meta ad users their own look or price, add a row with `source = apps.facebook.com` (and one for `apps.instagram.com`). This was left as it is on purpose; changing it is a product decision.
@@ -208,7 +208,7 @@ Mixpanel → **Funnels**:
 | Trials per ad | `Payment Succeeded` with `payment_type = trial`, unique users, breakdown `utm_content` |
 | Paid months per ad | `Payment Succeeded` with `payment_type` in `auto_renewal`, `retry`, breakdown `utm_content` |
 | Failed debits per ad | `Payment Failed`, breakdown `utm_content` |
-| Did a partner get its own page? | `Web Page Viewed`, breakdown `config_source`, then `web_host` |
+| Did a partner get its own look or price? | `Paywall Viewed` or `OTP Verified`, breakdown `utm_source` (every event carries it) |
 
 The trial is counted twice for each user: `Subscription Succeeded` (app) and `Payment Succeeded` with `payment_type = trial` (server). Use one or the other, not both.
 

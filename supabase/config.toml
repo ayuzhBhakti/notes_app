@@ -15,6 +15,15 @@ verify_jwt = false
 [functions.admin-source-config]
 verify_jwt = false
 
+# Our own phone login: called by the app before it has a session, with the publishable key.
+[functions.phone-login]
+verify_jwt = false
+
+# House plans for the home screen. It checks the user's token itself (authenticatedUser), which
+# also asks whether the session is still live, so the platform's check is not needed as well.
+[functions.house-generate]
+verify_jwt = false
+
 # The app calls this on first launch, before sign-in, with the publishable key (not a JWT).
 # It stores nothing and returns only the decoded ad of the referrer it was sent.
 [functions.meta-install-referrer]

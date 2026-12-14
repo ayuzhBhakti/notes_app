@@ -108,11 +108,24 @@ void main() {
   group('OnboardingState persistence', () {
     test('round-trips every stage', () {
       for (final OnboardingStage stage in OnboardingStage.values) {
-        expect(
-          OnboardingState.decode(OnboardingState(stage: stage).encode()).stage,
-          stage,
+        // Only the review account is ever saved at `notes`.
+        final OnboardingState state = OnboardingState(
+          stage: stage,
+          reviewAccount: stage == OnboardingStage.notes,
         );
+        expect(OnboardingState.decode(state.encode()).stage, stage);
       }
+    });
+
+    test('an ordinary number saved past the paywall is looked up again', () {
+      expect(
+        OnboardingState.decode('{"stage":"notes","direct":true}').stage,
+        OnboardingStage.web,
+      );
+      expect(
+        OnboardingState.decode('{"stage":"notes"}').stage,
+        OnboardingStage.web,
+      );
     });
 
     test('keeps the review-account flag', () {
@@ -224,7 +237,7 @@ void main() {
   group('RemoteConfig', () {
     test('no rows gives a complete default', () {
       final RemoteConfig config = RemoteConfig.fromRows(<String, String>{});
-      expect(config.appName, 'Evos');
+      expect(config.appName, 'Ghar AI');
       expect(config.logoUrl, isNull);
       expect(config.previewVideoUrl, isNull);
       expect(config.trialPriceLabel, '₹3');
@@ -272,7 +285,7 @@ void main() {
         'cashfree_trial_amount': '-3',
         'cashfree_recurring_amount': 'lots',
       });
-      expect(config.appName, 'Evos');
+      expect(config.appName, 'Ghar AI');
       expect(config.logoUrl, isNull);
       expect(config.seedColor, const RemoteConfig().seedColor);
       expect(config.trialAmount, 3);

@@ -16,7 +16,7 @@ import {
 
 Deno.test("no rows gives the app's own defaults", () => {
   const c = resolveConfig({});
-  assertEquals(c.appName, "Evos");
+  assertEquals(c.appName, "Ghar AI");
   assertEquals(c.logoUrl, null);
   assertEquals(c.seedColor, "#6D28D9");
   assertEquals(c.paywallTitlePrefix, "1-Day");
@@ -44,7 +44,7 @@ Deno.test("text() keys fall back on blank, optional() keys keep blank", () => {
     paywall_title_prefix: "",
     paywall_title_suffix: " ",
   });
-  assertEquals(c.appName, "Evos");
+  assertEquals(c.appName, "Ghar AI");
   assertEquals(c.ctaText, "Try Now");
   assertEquals(c.paywallTitlePrefix, "");
   assertEquals(c.paywallTitleSuffix, "");

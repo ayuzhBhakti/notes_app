@@ -13,6 +13,7 @@ import '../../services/evos_backend.dart';
 import '../../utils/errors.dart';
 import '../../utils/validators.dart';
 import '../../widgets/brand.dart';
+import '../../widgets/legal_links.dart';
 
 /// First screen of the deep-link flow: the mobile number a sign-in code is
 /// sent to. One screen for new and returning users; a new number becomes an
@@ -293,6 +294,9 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             color: colors.onSurfaceVariant,
           ),
         ),
+        const SizedBox(height: 14),
+        const LegalConsentText(),
+        const SizedBox(height: 8),
       ],
     );
 

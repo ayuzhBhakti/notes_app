@@ -11,6 +11,10 @@ class _RecordingBackend implements EvosBackend {
   String? passedSource;
   bool createCalled = false;
 
+  // Nothing here makes house plans: those calls are not part of a payment.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
   @override
   Future<SubscriptionSession> createSubscription(String? installSource) async {
     createCalled = true;
@@ -25,6 +29,10 @@ class _RecordingBackend implements EvosBackend {
 
   @override
   Future<bool> verifySubscription(String subscriptionId) async => true;
+
+  @override
+  Future<Map<String, String>> fetchUpdateConfig() async =>
+      const <String, String>{};
 
   @override
   Future<bool> hasActiveSubscription() async => false;

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:evos/house/house_models.dart';
+import 'package:evos/house/house_sample.dart';
 import 'package:evos/main.dart';
 import 'package:evos/models/attribution.dart';
 import 'package:evos/providers.dart';
@@ -82,6 +84,7 @@ class FakeBackend implements EvosBackend {
 
   final List<String> codesSentTo = <String>[];
   int signOuts = 0;
+  int subscriptionChecks = 0;
 
   MetaDecodeResult metaResult =
       const MetaDecodeResult(MetaDecodeStatus.notMeta);
@@ -134,7 +137,12 @@ class FakeBackend implements EvosBackend {
   }
 
   @override
+  Future<Map<String, String>> fetchUpdateConfig() async =>
+      const <String, String>{};
+
+  @override
   Future<bool> hasActiveSubscription() async {
+    subscriptionChecks += 1;
     if (subscriptionError != null) throw BackendFailure(subscriptionError!);
     return subscribed;
   }
@@ -163,6 +171,71 @@ class FakeBackend implements EvosBackend {
   Future<void> saveMetaAnonId(String anonId) async {
     if (metaAnonIdError != null) throw BackendFailure(metaAnonIdError!);
     savedMetaAnonIds.add(anonId);
+  }
+
+  // ---- House plans: the sample book a test-mode build uses, with switches
+  // for what the server can refuse.
+
+  final HouseSampleBook houses = HouseSampleBook();
+
+  /// Thrown by the next call that makes or changes something, once.
+  Object? houseFailure;
+
+  /// Thrown by every read of the plots, while set.
+  BackendError? houseListError;
+
+  /// What `notes_applied` says for a plan made with wishes written.
+  bool notesApplied = true;
+  final List<HouseForm> nakshaForms = <HouseForm>[];
+  final List<String> changesAsked = <String>[];
+  int kharchaCalls = 0;
+
+  void _maybeFailHouse() {
+    final Object? failure = houseFailure;
+    houseFailure = null;
+    if (failure != null) throw failure;
+  }
+
+  @override
+  Future<HouseQuota> houseQuota() async {
+    if (houseListError != null) throw BackendFailure(houseListError!);
+    return houses.quota;
+  }
+
+  @override
+  Future<List<HouseSession>> houseSessions() async {
+    if (houseListError != null) throw BackendFailure(houseListError!);
+    return houses.sessions;
+  }
+
+  @override
+  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form}) async {
+    await Future<void>.delayed(_delay);
+    _maybeFailHouse();
+    final HouseResult made =
+        houses.makeNaksha(sessionId: sessionId, form: form);
+    nakshaForms.add(made.session.form);
+    return HouseResult(
+      session: made.session,
+      quota: made.quota,
+      notesApplied: made.session.form.notes.isEmpty ? null : notesApplied,
+    );
+  }
+
+  @override
+  Future<HouseResult> changeNaksha(String sessionId, String changes) async {
+    await Future<void>.delayed(_delay);
+    _maybeFailHouse();
+    changesAsked.add(changes);
+    return houses.changeNaksha(sessionId, changes);
+  }
+
+  @override
+  Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form}) async {
+    await Future<void>.delayed(_delay);
+    _maybeFailHouse();
+    kharchaCalls += 1;
+    return houses.makeKharcha(sessionId: sessionId, form: form);
   }
 }
 
@@ -246,6 +319,8 @@ Future<Harness> launch(
   String? installSource,
   FakeGateway? gateway,
   void Function(FakeBackend backend)? setup,
+  // More overrides, for a test that replaces something of its own.
+  List<Override> overrides = const <Override>[],
   // False returns after the first frames, for what shows while loading.
   bool settle = true,
 }) async {
@@ -275,6 +350,7 @@ Future<Harness> launch(
         evosBackendProvider.overrideWithValue(harness.backend),
         paymentGatewayProvider.overrideWithValue(harness.gateway),
         authStateProvider.overrideWith((Ref ref) => Stream<User?>.value(null)),
+        ...overrides,
       ],
       child: const NotesApp(),
     ),

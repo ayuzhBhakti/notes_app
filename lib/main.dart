@@ -15,6 +15,7 @@ import 'services/install_referrer_service.dart';
 import 'services/onboarding_store.dart';
 import 'theme.dart';
 import 'utils/errors.dart';
+import 'widgets/update_lifecycle.dart';
 
 Future<void> main() async {
   final WidgetsBinding binding = WidgetsFlutterBinding.ensureInitialized();
@@ -99,7 +100,7 @@ class NotesApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Evos',
+      title: 'Ghar AI',
       debugShowCheckedModeBanner: false,
       theme: buildNotesTheme(Brightness.light),
       darkTheme: buildNotesTheme(Brightness.dark),
@@ -117,7 +118,7 @@ class NotesApp extends StatelessWidget {
 
   static Route<void> _rootRoute() => MaterialPageRoute<void>(
         settings: const RouteSettings(name: Navigator.defaultRouteName),
-        builder: (BuildContext _) => const AppGate(),
+        builder: (BuildContext _) => const UpdateLifecycle(child: AppGate()),
       );
 }
 
@@ -139,7 +140,7 @@ class _BootstrapErrorApp extends StatelessWidget {
               const Icon(Icons.error_outline, size: 48),
               const SizedBox(height: 16),
               const Text(
-                "Evos couldn't start",
+                "Ghar AI couldn't start",
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
               ),

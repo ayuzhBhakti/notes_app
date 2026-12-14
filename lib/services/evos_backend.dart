@@ -1,60 +1,20 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:supabase/supabase.dart';
 
+import '../house/house_models.dart';
+import '../house/house_sample.dart';
 import '../models/attribution.dart';
+import '../models/update_policy.dart';
+import 'backend_failure.dart';
 import 'onboarding_store.dart';
+import 'phone_login.dart';
 
-/// Why a call to the backend did not succeed. Deliberately few: each is
-/// something the user is told differently, or analytics counts separately.
-enum BackendError {
-  /// The build was given no Supabase project.
-  notConfigured,
-  network,
-
-  /// There is no phone sign-in, or the server no longer accepts it.
-  signedOut,
-  invalidPhone,
-  tooManyRequests,
-
-  /// The code is wrong or has expired. The server does not say which.
-  wrongCode,
-
-  /// Codes cannot be delivered to the number's country.
-  countryNotSupported,
-
-  /// Asked to start a subscription for someone who already has access.
-  alreadySubscribed,
-  server,
-}
-
-/// Carries no message from the server: those are written for developers and
-/// can contain a phone number.
-class BackendFailure implements Exception {
-  const BackendFailure(this.kind, {this.code});
-
-  final BackendError kind;
-
-  /// The server's own short name for the failure, such as
-  /// `cashfree_auth_failed`, when it sent one. Shown to the user under the
-  /// message and sent to analytics, so a failure can be identified without
-  /// the server's logs. Never a message, which could hold personal data.
-  final String? code;
-
-  @override
-  String toString() => 'BackendFailure(${code ?? kind.name})';
-}
-
-class SignInResult {
-  const SignInResult({required this.userId, required this.isNewUser});
-
-  final String userId;
-
-  /// The number had no account until this code was verified.
-  final bool isNewUser;
-}
+// Defined in their own files so the sign-in code needs no `supabase` import;
+// exported here because this is where the rest of the app looks for them.
+export 'backend_failure.dart';
+export 'phone_login.dart' show SignInResult;
 
 /// What the server hands back for one Cashfree mandate. The session id is
 /// single-use and is all the Cashfree SDK needs: the Cashfree id and secret
@@ -96,6 +56,11 @@ abstract class EvosBackend {
   /// row, or an unattributed source returns the global settings unchanged.
   Future<Map<String, String>> fetchConfig(String? installSource);
 
+  /// The two public `app_config` rows that say which app updates to run
+  /// (`update_min_version_code`, `update_flexible_enabled`). A missing row is
+  /// simply absent from the map. Needs no sign-in.
+  Future<Map<String, String>> fetchUpdateConfig();
+
   Future<bool> hasActiveSubscription();
 
   /// [installSource] (the saved Play `utm_source`, or null) lets the server
@@ -120,89 +85,137 @@ abstract class EvosBackend {
   /// Purchase event for the real monthly debit can be matched to the ad that
   /// drove the install.
   Future<void> saveMetaAnonId(String anonId);
+
+  // ---- House plans (the home screen). All of it is made by the
+  // `house-generate` edge function. A refusal of its own (the day's limit, a
+  // field it will not take) is thrown as a [HouseFailure]; a lost connection
+  // or an ended sign-in as a [BackendFailure], as everywhere else.
+
+  /// How many plans the signed-in user may still make today.
+  Future<HouseQuota> houseQuota();
+
+  /// The signed-in user's plots, newest first.
+  Future<List<HouseSession>> houseSessions();
+
+  /// The floor plan of a new plot ([form]), or of an existing one that so far
+  /// only had its cost worked out ([sessionId]). Uses one of the day's plans.
+  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form});
+
+  /// The plan of a plot, changed as [changes] asks. Uses one of the day's
+  /// plans.
+  Future<HouseResult> changeNaksha(String sessionId, String changes);
+
+  /// The building cost of an existing plot ([sessionId]) or of a new one
+  /// ([form]). Free of the daily limit.
+  Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form});
 }
 
 /// The only file in the app that imports `supabase`.
 ///
 /// The pure-Dart client is used rather than `supabase_flutter`, which would
 /// add an auth deep-link plugin that competes with DeepLinkService for
-/// incoming links. The price is that the session is kept by hand, in
-/// [OnboardingStore].
+/// incoming links.
+///
+/// Sign-in is our own since 2026-12-14 (see [PhoneLogin]): Supabase Auth is
+/// never called, so `_client.auth` must not be touched (the client throws if
+/// it is). The client asks [PhoneLogin] for the token of every request.
 class SupabaseEvosBackend implements EvosBackend {
-  SupabaseEvosBackend(String url, String anonKey, this._store)
-      : _client = SupabaseClient(
-          url,
-          anonKey,
-          // PKCE is for browser redirects, which a code typed from an SMS
-          // never goes through.
-          authOptions: const AuthClientOptions(
-            authFlowType: AuthFlowType.implicit,
-          ),
+  SupabaseEvosBackend(String url, String anonKey, OnboardingStore store)
+      : _loginFunctions = FunctionsClient(
+          '$url/functions/v1',
+          // No user token: phone-login is what hands them out. A second,
+          // plain client, because the main one would ask [PhoneLogin] for a
+          // token in the middle of the very call that renews it.
+          <String, String>{
+            'apikey': anonKey,
+            // Only an old-style key is a JWT. A publishable key is not, and
+            // the gateway can refuse one sent as a bearer token (Supabase's
+            // own client leaves it out for the same reason).
+            if (!_isPublishableKey(anonKey)) 'Authorization': 'Bearer $anonKey',
+          },
         ) {
-    _authSubscription = _client.auth.onAuthStateChange.listen(
-      (AuthState state) {
-        final Session? session = state.session;
-        if (session != null) {
-          unawaited(_store.saveSession(jsonEncode(session.toJson())));
-        } else if (state.event == AuthChangeEvent.signedOut) {
-          unawaited(_store.clearSession());
-        }
-      },
-      // The stream also carries refresh failures. They are handled where the
-      // call that needed the session is made.
-      onError: (Object _) {},
-    );
+    _login = PhoneLogin(call: _callPhoneLogin, store: store);
+    _client = SupabaseClient(url, anonKey, accessToken: _tokenForClient);
   }
 
-  final SupabaseClient _client;
-  final OnboardingStore _store;
-  late final StreamSubscription<AuthState> _authSubscription;
+  static bool _isPublishableKey(String key) => key.startsWith('sb_publishable_');
+
+  /// What the Supabase client sends with every request: the user's token, or
+  /// null, which makes it send the public key. Null too when the token could
+  /// not be renewed for now: reading the public settings must not fail for a
+  /// signed-in user who is offline, and every call that needs the user checks
+  /// first, in [_ensureSession], and fails there with the real reason.
+  Future<String?> _tokenForClient() async {
+    try {
+      return await _login.accessTokenOrNull();
+    } on BackendFailure {
+      return null;
+    }
+  }
+
+  final FunctionsClient _loginFunctions;
+  late final PhoneLogin _login;
+  late final SupabaseClient _client;
 
   static const Duration _timeout = Duration(seconds: 20);
 
-  @override
-  bool get isSignedIn => _store.loadSession() != null;
+  /// A plan with the user's wishes waits for the AI: up to 45 seconds there,
+  /// and the server tries once more before it gives up.
+  static const Duration _houseTimeout = Duration(seconds: 100);
+
+  /// How many plots the History tab holds. Each carries its whole plan.
+  static const int _maxListedSessions = 30;
+
+  /// What an edge function may put in a reply as its name for a failure.
+  static final RegExp _shortName = RegExp(r'^[a-z0-9_]{1,40}$');
 
   @override
-  Future<void> sendOtp(String phoneE164) => _guard(
-        () => _client.auth.signInWithOtp(phone: phoneE164),
-      );
+  bool get isSignedIn => _login.isSignedIn;
 
   @override
-  Future<SignInResult> verifyOtp(String phoneE164, String code) => _guard(
-        () async {
-          final AuthResponse response = await _client.auth.verifyOTP(
-            phone: phoneE164,
-            token: code,
-            type: OtpType.sms,
-          );
-          final User? user = response.user;
-          if (response.session == null || user == null) {
-            throw const BackendFailure(BackendError.wrongCode);
-          }
-          final DateTime? created = DateTime.tryParse(user.createdAt);
-          return SignInResult(
-            userId: user.id,
-            // The account is made by the first verified code, moments ago.
-            isNewUser: created != null &&
-                DateTime.now().toUtc().difference(created.toUtc()).inMinutes <
-                    2,
-          );
-        },
-        // Anything the server refuses here is, to the user, a code that
-        // did not work.
-        onRefused: BackendError.wrongCode,
-      );
+  Future<void> sendOtp(String phoneE164) =>
+      _guard(() => _login.sendCode(phoneE164));
 
   @override
-  Future<void> signOut() async {
+  Future<SignInResult> verifyOtp(String phoneE164, String code) =>
+      _guard(() => _login.verifyCode(phoneE164, code));
+
+  @override
+  Future<void> signOut() => _login.signOut();
+
+  /// The transport of [PhoneLogin]: one POST to the phone-login function.
+  Future<Map<String, Object?>> _callPhoneLogin(Map<String, Object?> body) async {
     try {
-      await _client.auth.signOut().timeout(_timeout);
-    } catch (_) {
-      // Offline, or the session was already gone.
+      final FunctionResponse response =
+          await _loginFunctions.invoke('phone-login', body: body);
+      final Object? data = response.data;
+      if (data is Map) return Map<String, Object?>.from(data);
+      throw const PhoneLoginRefusal(500, null);
+    } on FunctionException catch (error) {
+      final Object? details = error.details;
+      final Object? code = details is Map ? details['error'] : null;
+      throw PhoneLoginRefusal(
+        error.status,
+        code is String && _shortName.hasMatch(code) ? code : null,
+      );
     }
-    await _store.clearSession();
   }
+
+  @override
+  Future<Map<String, String>> fetchUpdateConfig() => _guard(() async {
+        final List<Map<String, dynamic>> rows = await _client
+            .from('app_config')
+            .select('key, value')
+            .inFilter('key', <String>[
+          UpdatePolicy.minVersionCodeKey,
+          UpdatePolicy.flexibleEnabledKey,
+        ]);
+        return <String, String>{
+          for (final Map<String, dynamic> row in rows)
+            if (row['key'] is String && row['value'] is String)
+              row['key'] as String: row['value'] as String,
+        };
+      });
 
   @override
   Future<Map<String, String>> fetchConfig(String? installSource) =>
@@ -396,40 +409,106 @@ class SupabaseEvosBackend implements EvosBackend {
         );
       });
 
+  @override
+  Future<HouseQuota> houseQuota() => _guard(() async {
+        await _ensureSession();
+        final FunctionResponse response = await _client.functions.invoke(
+          'house-generate',
+          body: <String, Object?>{'action': 'quota'},
+        );
+        final Object? data = response.data;
+        final HouseQuota? quota =
+            HouseQuota.fromJson(data is Map ? data['quota'] : null);
+        if (quota == null) throw const BackendFailure(BackendError.server);
+        return quota;
+      });
+
+  @override
+  Future<List<HouseSession>> houseSessions() => _guard(() async {
+        await _ensureSession();
+        // Row-level security returns the user's own rows only.
+        final List<Map<String, dynamic>> rows = await _client
+            .from('house_sessions')
+            .select(
+              'id, inputs, naksha_status, naksha, naksha_source, kharcha, '
+              'created_at, updated_at',
+            )
+            .order('created_at', ascending: false)
+            .limit(_maxListedSessions);
+        return rows
+            .map(HouseSession.fromJson)
+            .whereType<HouseSession>()
+            .toList();
+      });
+
+  @override
+  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form}) =>
+      _house(<String, Object?>{
+        'action': 'naksha',
+        'session_id': ?sessionId,
+        if (sessionId == null) 'inputs': form?.toJson(),
+      });
+
+  @override
+  Future<HouseResult> changeNaksha(String sessionId, String changes) =>
+      _house(<String, Object?>{
+        'action': 'regenerate',
+        'session_id': sessionId,
+        'changes': changes,
+      });
+
+  @override
+  Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form}) =>
+      _house(<String, Object?>{
+        'action': 'kharcha',
+        'session_id': ?sessionId,
+        if (sessionId == null) 'inputs': form?.toJson(),
+      });
+
+  /// One request that makes or changes something. The function's own
+  /// refusals come back as an error status with a body that says which.
+  Future<HouseResult> _house(Map<String, Object?> body) => _guard(
+        () async {
+          await _ensureSession();
+          try {
+            final FunctionResponse response = await _client.functions
+                .invoke('house-generate', body: body);
+            final HouseResult? result = HouseResult.fromJson(response.data);
+            if (result == null) throw const BackendFailure(BackendError.server);
+            return result;
+          } on FunctionException catch (error) {
+            final HouseFailure? refusal = HouseFailure.fromReply(error.details);
+            if (refusal != null) throw refusal;
+            rethrow;
+          }
+        },
+        timeout: _houseTimeout,
+      );
+
   Future<void> dispose() async {
-    await _authSubscription.cancel();
+    _loginFunctions.dispose();
     await _client.dispose();
   }
 
-  /// The client starts every launch signed out. This puts back the session
-  /// saved by the last one, refreshing it if it has expired.
-  Future<void> _ensureSession() async {
-    if (_client.auth.currentSession != null) return;
-    final String? saved = _store.loadSession();
-    if (saved == null) throw const BackendFailure(BackendError.signedOut);
-    try {
-      await _client.auth.recoverSession(saved);
-    } on AuthRetryableFetchException {
-      // Offline. The saved session is kept for the next try.
-      throw const BackendFailure(BackendError.network);
-    } on AuthException {
-      // The refresh token was refused: revoked, or the account is gone.
-      await _store.clearSession();
-      throw const BackendFailure(BackendError.signedOut);
-    }
-  }
+  /// For calls that only a signed-in user may make: fails before the request
+  /// is sent when there is no sign-in, or the server has ended it, instead of
+  /// sending it with the public key and reading the refusal.
+  Future<void> _ensureSession() => _login.requireAccessToken();
 
   Future<T> _guard<T>(
     Future<T> Function() call, {
-    BackendError onRefused = BackendError.server,
+    Duration timeout = _timeout,
   }) async {
     try {
-      return await call().timeout(_timeout);
+      return await call().timeout(timeout);
     } on BackendFailure {
+      rethrow;
+    } on HouseFailure {
+      // The house function's own answer, already named.
       rethrow;
     } catch (error) {
       if (kDebugMode) debugPrint('[evos] Backend call failed: $error');
-      throw BackendFailure(_classify(error, onRefused), code: _serverCode(error));
+      throw BackendFailure(_classify(error), code: _serverCode(error));
     }
   }
 
@@ -439,39 +518,11 @@ class SupabaseEvosBackend implements EvosBackend {
     if (error is! FunctionException) return null;
     final Object? details = error.details;
     final Object? code = details is Map ? details['code'] : null;
-    return code is String && RegExp(r'^[a-z0-9_]{1,40}$').hasMatch(code)
-        ? code
-        : null;
+    return code is String && _shortName.hasMatch(code) ? code : null;
   }
 
-  static BackendError _classify(Object error, BackendError onRefused) {
-    if (error is AuthRetryableFetchException) return BackendError.network;
-    if (error is AuthException) {
-      final String code = error.code ?? '';
-      // Said by sms-hook, which passes it through Supabase Auth as its message.
-      if (error.message.contains('sms_country_not_supported')) {
-        return BackendError.countryNotSupported;
-      }
-      if (error.statusCode == '429' || code.contains('rate_limit')) {
-        return BackendError.tooManyRequests;
-      }
-      // Phone sign-in switched off, or the SMS could not be sent: the
-      // project's fault, not something the user typed.
-      if (code == 'phone_provider_disabled' ||
-          code == 'sms_send_failed' ||
-          code == 'hook_timeout' ||
-          code == 'unexpected_failure') {
-        return BackendError.server;
-      }
-      if (code == 'validation_failed') {
-        return onRefused == BackendError.wrongCode
-            ? BackendError.wrongCode
-            : BackendError.invalidPhone;
-      }
-      // A server fault is never the user's code being wrong.
-      final int status = int.tryParse(error.statusCode ?? '') ?? 0;
-      return status >= 500 ? BackendError.server : onRefused;
-    }
+  /// Sign-in failures never get here: [PhoneLogin] names its own.
+  static BackendError _classify(Object error) {
     if (error is FunctionException) {
       if (error.status == 409) return BackendError.alreadySubscribed;
       if (error.status == 401) return BackendError.signedOut;
@@ -490,9 +541,12 @@ class SupabaseEvosBackend implements EvosBackend {
 /// build refuses, because a sign-in that checks nothing is worse than a
 /// visible error.
 class UnconfiguredEvosBackend implements EvosBackend {
-  const UnconfiguredEvosBackend(this._store);
+  UnconfiguredEvosBackend(this._store);
 
   final OnboardingStore _store;
+
+  /// Sample house plans for a debug build with no server. See the class.
+  final HouseSampleBook _houses = HouseSampleBook();
 
   static const String debugCode = '123456';
 
@@ -527,6 +581,10 @@ class UnconfiguredEvosBackend implements EvosBackend {
       throw _failure;
 
   @override
+  Future<Map<String, String>> fetchUpdateConfig() async =>
+      const <String, String>{};
+
+  @override
   Future<bool> hasActiveSubscription() async => throw _failure;
 
   @override
@@ -548,4 +606,31 @@ class UnconfiguredEvosBackend implements EvosBackend {
 
   @override
   Future<void> saveMetaAnonId(String anonId) async => throw _failure;
+
+  // A debug build shows sample plans so the screens can be opened and tested
+  // with no server; a release build refuses, like everything else here.
+
+  @override
+  Future<HouseQuota> houseQuota() async =>
+      kDebugMode ? _houses.quota : throw _failure;
+
+  @override
+  Future<List<HouseSession>> houseSessions() async =>
+      kDebugMode ? _houses.sessions : throw _failure;
+
+  @override
+  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form}) async =>
+      kDebugMode
+          ? _houses.makeNaksha(sessionId: sessionId, form: form)
+          : throw _failure;
+
+  @override
+  Future<HouseResult> changeNaksha(String sessionId, String changes) async =>
+      kDebugMode ? _houses.changeNaksha(sessionId, changes) : throw _failure;
+
+  @override
+  Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form}) async =>
+      kDebugMode
+          ? _houses.makeKharcha(sessionId: sessionId, form: form)
+          : throw _failure;
 }

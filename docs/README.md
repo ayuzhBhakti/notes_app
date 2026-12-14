@@ -8,13 +8,13 @@ Start here. Every document in this folder describes the code as it actually is, 
 |---|----------|-------------------------------|
 | 1 | [Overview](01-overview.md) | What the app does, the tech stack, which platforms work |
 | 2 | [Architecture](02-architecture.md) | Layers, folder layout, the provider graph, import rules |
-| 3 | [App flow](03-app-flow.md) | Startup, sign-in, notes create/edit/delete, navigation |
-| 4 | [Data model](04-data-model.md) | Firestore schema, security rules, timestamp behaviour |
+| 3 | [App flow](03-app-flow.md) | Startup, sign-in, the home screen (house plans), Settings, navigation |
+| 4 | [Data model](04-data-model.md) | The Firestore notes schema (unused since 2026-10-22), its security rules, timestamp behaviour |
 | 5 | [Setup and build](05-setup-and-build.md) | How to run, build, test, and fix common build failures |
 | 6 | [Conventions](06-conventions.md) | Code style and the patterns new code must follow |
 | 7 | [Known issues](07-known-issues.md) | Bugs, gaps and tech debt found so far |
 | 8 | [End-to-end testing](08-e2e-testing.md) | Running and writing Maestro flows against a real device |
-| 9 | [Deep-link onboarding](09-deep-link-onboarding.md) | The Evos interface shown to users who arrive by link: phone sign-in, paywall, maintenance; the Supabase backend and its settings; Cashfree; App Links setup |
+| 9 | [Deep-link onboarding](09-deep-link-onboarding.md) | The sign-in, paywall and home-screen flow every user goes through (Ghar AI, formerly Evos): phone sign-in, the house-plan backend, the Supabase backend and its settings; Cashfree; App Links setup |
 | 10 | [Analytics](10-analytics.md) | Every Mixpanel and Facebook event, what triggers it, and where the keys go |
 | — | [Ad attribution guide](DEEPLINK_GUIDE.md) | For the team: making campaign links, which ad each user came from, Mixpanel funnels by ad, the after-release check |
 | — | [Admin panel guide](ADMIN_PANEL_GUIDE.md) | For admins, in plain words: unlocking the panel, adding a source, what each field changes, the rules, install links |

@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../house/house_home_screen.dart';
 import '../models/onboarding.dart';
 import '../providers.dart';
 import '../widgets/brand.dart';
-import 'notes_list_screen.dart';
 import 'onboarding/otp_screen.dart';
 import 'onboarding/paywall_screen.dart';
 import 'onboarding/phone_screen.dart';
-import 'onboarding/web_screen.dart';
 
-/// The root of the app: mobile number, code, paywall, then the web page — or
-/// the local notes screen for the store-review account.
+/// The root of the app: mobile number, code, paywall for those who are asked
+/// to pay, then the house-plan home, which everyone who is signed in gets
+/// (owner's decision, 2026-12-14).
 ///
 /// The stages are swapped here rather than pushed as routes, so the stage and
 /// the screen can never disagree.
@@ -36,17 +36,21 @@ class AppGate extends ConsumerWidget {
       onboardingControllerProvider.select((OnboardingState s) => s.stage),
     );
 
-    // The notes screen (review account) keeps the app's own violet theme from
-    // the root MaterialApp; it is not a backend-branded screen.
-    if (stage == OnboardingStage.notes) return const NotesListScreen();
+    // Two stages, one screen. `web` is a subscriber and `notes` someone never
+    // asked to pay (the review number, a direct Play Store install): the names
+    // are from when they led to a web page and a notes screen, and are kept
+    // because signed-in phones have them saved. The home keeps the app's own
+    // theme from the root MaterialApp; it is not a backend-branded screen.
+    if (stage == OnboardingStage.web || stage == OnboardingStage.notes) {
+      return const HouseHomeScreen();
+    }
 
-    // The backend's name and colour apply to the sign-in, paywall and web page.
+    // The backend's name and colour apply to the sign-in and the paywall.
     return BrandShell(
       child: switch (stage) {
         OnboardingStage.signIn => const _SignIn(),
         OnboardingStage.paywall => const PaywallScreen(),
-        OnboardingStage.web => const WebScreen(),
-        OnboardingStage.notes => const NotesListScreen(),
+        OnboardingStage.web || OnboardingStage.notes => const HouseHomeScreen(),
       },
     );
   }

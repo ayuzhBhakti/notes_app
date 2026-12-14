@@ -44,13 +44,14 @@ class OnboardingStore {
 
   Future<void> saveConfig(String config) => _prefs.setString(_configKey, config);
 
-  static const String _notesKey = 'local_notes_v1';
+  static const String _houseLanguageKey = 'house_language_v1';
 
-  /// The store-review account's notes, as JSON. That account has no Firebase
-  /// identity, so its notes live only on the device. See `LocalNotesStore`.
-  String? loadNotes() => _prefs.getString(_notesKey);
+  /// The language of the house screens (`HouseLanguage.code`). Null until
+  /// the user chooses one: they then get the default, Hindi.
+  String? get houseLanguage => _prefs.getString(_houseLanguageKey);
 
-  Future<void> saveNotes(String notes) => _prefs.setString(_notesKey, notes);
+  Future<void> saveHouseLanguage(String code) =>
+      _prefs.setString(_houseLanguageKey, code);
 
   static const String _referrerCheckedKey = 'install_referrer_checked';
 

@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'models/country.dart';
 import 'models/note.dart';
@@ -15,10 +19,13 @@ import 'services/auth_service.dart';
 import 'services/deep_link_service.dart';
 import 'services/install_referrer_service.dart';
 import 'services/evos_backend.dart';
-import 'services/local_notes_store.dart';
+import 'services/app_update_controller.dart';
+import 'services/app_update_gateway.dart';
 import 'services/notes_repository.dart';
 import 'services/onboarding_store.dart';
 import 'services/payment_gateway.dart';
+import 'services/update_policy_service.dart';
+import 'services/update_state_store.dart';
 import 'supabase_options.dart';
 import 'utils/errors.dart';
 
@@ -187,81 +194,7 @@ final AsyncNotifierProvider<NoteActions, void> noteActionsProvider =
     AsyncNotifierProvider<NoteActions, void>(NoteActions.new);
 
 // ---------------------------------------------------------------------------
-// Local notes (the store-review account only; no Firebase)
-// ---------------------------------------------------------------------------
-
-/// The device-local notes store for the review account. Built from the same
-/// [OnboardingStore] that holds the stage, so it needs no override of its own.
-final Provider<LocalNotesStore> localNotesStoreProvider =
-    Provider<LocalNotesStore>((Ref ref) {
-  final LocalNotesStore store =
-      LocalNotesStore(ref.watch(onboardingStoreProvider));
-  ref.onDispose(store.dispose);
-  return store;
-});
-
-/// The review account's notes, newest edit first. The notes screens read this
-/// instead of [notesStreamProvider] because that account has no Firebase uid.
-final StreamProvider<List<Note>> localNotesStreamProvider =
-    StreamProvider<List<Note>>(
-  (Ref ref) => ref.watch(localNotesStoreProvider).watch(),
-);
-
-/// Save / delete / restore for the local notes, mirroring [NoteActions] so the
-/// notes screens are identical but for which provider they read. Local writes
-/// settle at once, so this never shows a long busy state, but the shape is
-/// kept so the screens' error handling works unchanged.
-class LocalNoteActions extends AsyncNotifier<void> {
-  @override
-  void build() {}
-
-  Future<bool> _run(
-    void Function(Analytics analytics) track,
-    Future<void> Function(LocalNotesStore store) action,
-  ) async {
-    final LocalNotesStore store = ref.read(localNotesStoreProvider);
-    track(ref.read(analyticsProvider));
-    state = const AsyncValue<void>.loading();
-    final AsyncValue<void> result =
-        await AsyncValue.guard<void>(() => action(store));
-    state = result;
-    return !result.hasError;
-  }
-
-  Future<bool> save({
-    String? id,
-    required String title,
-    required String body,
-  }) {
-    if (id == null) {
-      return _run(
-        (Analytics analytics) => analytics.noteCreated(),
-        (LocalNotesStore store) => store.create(title: title, body: body),
-      );
-    }
-    return _run(
-      (Analytics analytics) => analytics.noteUpdated(),
-      (LocalNotesStore store) => store.update(id, title: title, body: body),
-    );
-  }
-
-  Future<bool> delete(String id) => _run(
-        (Analytics analytics) => analytics.noteDeleted(),
-        (LocalNotesStore store) => store.delete(id),
-      );
-
-  Future<bool> restore(Note note) => _run(
-        (Analytics analytics) => analytics.noteRestored(),
-        (LocalNotesStore store) => store.restore(note),
-      );
-}
-
-final AsyncNotifierProvider<LocalNoteActions, void> localNoteActionsProvider =
-    AsyncNotifierProvider<LocalNoteActions, void>(LocalNoteActions.new);
-
-
-// ---------------------------------------------------------------------------
-// Onboarding (mobile number -> code -> paywall -> web page)
+// Onboarding (mobile number -> code -> paywall -> the house-plan home)
 // ---------------------------------------------------------------------------
 
 /// Both are created in `main()` and supplied through ProviderScope overrides:
@@ -418,10 +351,10 @@ class OnboardingController extends Notifier<OnboardingState> {
     final OnboardingState stored = store.load();
     OnboardingState start = stored;
     if (stored.stage != OnboardingStage.signIn &&
-        !stored.reviewAccount &&
         !ref.watch(evosBackendProvider).isSignedIn) {
       // A stage past sign-in with no sign-in on the device: the session was
-      // cleared, or the stage was saved by an older build.
+      // cleared, or the stage was saved by an older build (among them the
+      // review number before 2026-12-14, which then had no session at all).
       start = const OnboardingState();
     }
     if (start.encode() != stored.encode()) unawaited(store.save(start));
@@ -454,7 +387,7 @@ class OnboardingController extends Notifier<OnboardingState> {
     if (!ref.mounted) return;
 
     final OnboardingState before = state;
-    // The review account has no server session to ask with.
+    // Nobody charges the review account, so there is nothing to ask.
     if (before.reviewAccount) return;
     if (before.stage != OnboardingStage.paywall &&
         before.stage != OnboardingStage.web) {
@@ -482,8 +415,8 @@ class OnboardingController extends Notifier<OnboardingState> {
         stage: subscribed ? OnboardingStage.web : OnboardingStage.paywall,
       ));
 
-  /// Called by [PhoneAuthController] for the store-review number. Skips the
-  /// paywall and the web page onto the local notes screen.
+  /// Called by [PhoneAuthController] for the store-review number: the only
+  /// one that skips the paywall.
   void reviewSignedIn() => _set(
         const OnboardingState(
           stage: OnboardingStage.notes,
@@ -505,9 +438,7 @@ class OnboardingController extends Notifier<OnboardingState> {
   /// Back to the mobile-number screen.
   Future<void> signOut() async {
     ref.read(analyticsProvider).signedOut();
-    if (!state.reviewAccount) {
-      await ref.read(evosBackendProvider).signOut();
-    }
+    await ref.read(evosBackendProvider).signOut();
     if (!ref.mounted) return;
     ref.invalidate(phoneAuthControllerProvider);
     _set(const OnboardingState());
@@ -584,12 +515,9 @@ class PhoneAuthController extends Notifier<PhoneAuthState> {
       busy: true,
     );
     try {
-      // The review number gets no SMS: its code is fixed.
-      if (!isReviewAccount(country, phone)) {
-        await ref
-            .read(evosBackendProvider)
-            .sendOtp('+${country.dialCode}$phone');
-      }
+      // The review number too: the server knows it, sends it no SMS and
+      // takes its fixed code.
+      await ref.read(evosBackendProvider).sendOtp('+${country.dialCode}$phone');
     } catch (error) {
       analytics.otpRequestFailed(errorCode(error));
       if (!ref.mounted) return;
@@ -626,16 +554,16 @@ class PhoneAuthController extends Notifier<PhoneAuthState> {
       busy: true,
     );
     try {
+      final SignInResult result = await backend.verifyOtp(e164, code);
+      // The store-review number: a real session since our own login, but
+      // still not an account to identify, attribute or ask to pay.
       if (isReviewAccount(country, phone)) {
-        if (code != kReviewCode) {
-          throw const BackendFailure(BackendError.wrongCode);
-        }
         analytics.reviewAccountSignedIn();
+        if (!ref.mounted) return;
         state = const PhoneAuthState();
         ref.read(onboardingControllerProvider.notifier).reviewSignedIn();
         return;
       }
-      final SignInResult result = await backend.verifyOtp(e164, code);
       analytics.otpVerified(
         userId: result.userId,
         newUser: result.isNewUser,
@@ -644,6 +572,7 @@ class PhoneAuthController extends Notifier<PhoneAuthState> {
       unawaited(
         ref.read(attributionServiceProvider).syncToServer(newSignIn: true),
       );
+      if (!ref.mounted) return;
       // Someone who already pays, on a new phone or after signing out, goes
       // straight in. If the server cannot be asked they see the paywall,
       // which sends them on as soon as it can.
@@ -800,3 +729,35 @@ final NotifierProvider<CheckoutStageController, CheckoutStage>
 final AsyncNotifierProvider<PurchaseController, void>
     purchaseControllerProvider =
     AsyncNotifierProvider<PurchaseController, void>(PurchaseController.new);
+
+// ---------------------------------------------------------------------------
+// App updates
+// ---------------------------------------------------------------------------
+
+/// Google Play's in-app updates, run as the backend's policy says. Inert off
+/// Android, so tests and iOS never reach Play.
+final Provider<AppUpdateController> appUpdateControllerProvider =
+    Provider<AppUpdateController>((Ref ref) {
+  final UpdatePolicyService policy = UpdatePolicyService(
+    () => ref.read(evosBackendProvider).fetchUpdateConfig(),
+  );
+  final AppUpdateController controller = AppUpdateController(
+    gateway: !kIsWeb && Platform.isAndroid
+        ? const PlayAppUpdateGateway()
+        : const UnsupportedAppUpdateGateway(),
+    loadPolicy: policy.load,
+    store: UpdateStateStore(),
+    installedVersionCode: () async =>
+        int.tryParse((await PackageInfo.fromPlatform()).buildNumber),
+    analytics: ref.read(analyticsProvider),
+    isForeground: () {
+      final AppLifecycleState? state =
+          WidgetsBinding.instance.lifecycleState;
+      // Cold start can report inactive or detached before the first resume.
+      return state != AppLifecycleState.paused &&
+          state != AppLifecycleState.hidden;
+    },
+  );
+  ref.onDispose(controller.dispose);
+  return controller;
+});

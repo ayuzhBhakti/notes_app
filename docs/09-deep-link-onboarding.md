@@ -1,27 +1,32 @@
-# Phone sign-in, paywall and web page (Evos)
+# Phone sign-in, paywall and home screen (Ghar AI)
 
-Since 2026-10-22 this is the whole app. Every user signs in with a mobile number and an SMS code, meets a paywall with a Cashfree UPI AutoPay trial, and once subscribed sees a web page in a WebView. The one exception is the review number 9931133385, which opens a local notes screen instead (see [The review account](#the-review-account)). Before that date it was a second interface reached only through an onboarding link, with an "under maintenance" screen after the paywall, and everyone else got the notes app with Google sign-in. The links still exist and are reported to analytics, but no longer change anything on screen. The file keeps its old name so links to it keep working.
+Since 2026-10-22 everyone signs in with a mobile number and an SMS code. Since 2026-12-14 the sign-in is the app's own (the `phone-login` edge function, not Supabase Auth), and every signed-in user lands on the house-plan home screen. Who is asked to pay still goes through the paywall, a Cashfree UPI AutoPay trial. Only the review number 9931133385 skips the paywall (see [The review account](#the-review-account)). Before 2026-10-22 it was a second interface reached only through an onboarding link, with an "under maintenance" screen after the paywall, and everyone else got the notes app with Google sign-in. The web page that a subscriber saw until 2026-12-14 was removed. The links still exist and are reported to analytics, but no longer change anything on screen. The file keeps its old name so links to it keep working.
 
-The app is called **Evos**. Its name, logo, colour, paywall wording, prices and the web page's URL come from the backend. The backend is Supabase, built the same way as the CashAlert app's.
+The app's name on the home screen is **Ghar AI** (since 2026-12-14; Buddhi AI before that, Evos until 2026-11-27). The package id, the Dart package and class names still say Evos. The name, logo, colour, paywall wording and prices on the sign-in and paywall come from the backend. The backend is Supabase, built the same way as the CashAlert app's.
 
-**What has and has not run.** The screens, the state logic and the Android payment code are written, tested with fakes, and run on a phone in test mode (before 2026-10-22; the new flow and the WebView have not run on a phone). **Sign-in works for real** (2026-10-13: a code sent by SMS through the hook and Fast2SMS, verified, new account, paywall shown, on the test phone). **Payment has never run:** the Cashfree settings are unfilled. See [What is not verified](#what-is-not-verified).
+**What has and has not run.** The screens, the state logic and the Android payment code are written and tested with fakes. Sign-in worked for real on 2026-10-13, on Supabase Auth: a code sent by SMS through the hook and Fast2SMS, verified, a new account, the paywall shown, on the test phone. The 2026-12-14 change (the app's own sign-in, the home screen, the house-plan backend) is written and tested with fakes and a test-mode debug build. Its backend was pushed and deployed on 2026-12-14; the app with it has not been released, and no sign-in or plan has gone through the new functions (the login secret is not set). **Payment has never run:** see [What is not verified](#what-is-not-verified).
 
 ## The review account
 
-One number is let in without an SMS or a payment and lands on the notes screen:
+One number is let in without an SMS or a payment and lands on the home screen:
 
 | Number | Code | Lands on |
 |--------|------|----------|
-| `9931133385` (India, +91) | `123456` | The notes screen (`OnboardingStage.notes`), with local-only notes |
+| `9931133385` (India, +91) | `123456` | The home screen (`OnboardingStage.notes`), with no paywall |
 
-- Checked on the device, in `PhoneAuthController` ([providers.dart](../lib/providers.dart)) against [review_account.dart](../lib/models/review_account.dart). No SMS is sent, Supabase is not called, and there is no server or Firebase session. Any other code is "That code isn't right". The same digits with another country code are an ordinary number.
-- Its notes use `LocalNotesStore` ([local_notes_store.dart](../lib/services/local_notes_store.dart)) in `shared_preferences`: device-local, not synced, cleared with the app's data. The screens read `localNotesStreamProvider` and write through `localNoteActionsProvider`.
-- The saved state carries `"review": true`, so start-up and every refresh skip the subscription check, which would otherwise find no session and send the device back to sign-in. Log out clears it without calling the server.
-- Works in every build, test mode or not. Anyone who learns the number gets the notes app free.
+- **Signed in by the server since 2026-12-14.** The `phone-login` function takes the fixed code for this number, from the private `app_config` rows `phone_login_test_phones` (`9931133385`) and `phone_login_test_otps` (`9931133385:123456`). No SMS is sent. The account gets a real session, like any other, and any other code is "That code isn't right". The same digits with another country code are an ordinary number. These rows are "test phones": they can sign in even while `phone_login_enabled` is not `'true'`, so the review number works before the switch is turned on.
+- On the device, `PhoneAuthController.verify()` ([providers.dart](../lib/providers.dart)) checks `isReviewAccount` ([review_account.dart](../lib/models/review_account.dart)) once the server has accepted the code. It sends no `OTP Verified`, no attribution, and no subscription check, and moves to `OnboardingStage.notes` with `reviewAccount` set.
+- The saved state carries `"review": true`, so start-up and every refresh skip the subscription check. Log out signs out of the server, as for every account. Unlike the old local store, the review account has a session.
+- The home screen gives the review account the same daily plan limit as any user (`house_daily_limit`). Its plans are stored on the server, in `house_sessions`.
+- On a test-mode build (no backend, `--dart-define=SUPABASE_URL=`) the code 123456 is accepted with no server and the home screen shows sample plans.
 - Reported as `Review Account Signed In`, never identified ([10-analytics.md](10-analytics.md)).
 - Declare it in Play Console under App content → App access.
 
-**This is the owner's explicit decision (2026-10-22).** Note the risk: if this number is handed to Google Play reviewers, reviewers would see a notes app while real buyers get a paywalled web page, which is the kind of difference Play's Deceptive Behavior (cloaking) policy can flag. The owner accepted that after it was raised.
+**This is the owner's explicit decision (2026-10-22, and the home screen on 2026-12-14).** Note the risk: if this number is handed to Google Play reviewers, reviewers see the home screen with no paywall while real buyers see a paywall first, which is the kind of difference Play's Deceptive Behavior (cloaking) policy can flag. The owner accepted that after it was raised.
+
+## Direct installs
+
+**Removed on 2026-12-14 (owner's decision): only the review number 9931133385 skips the paywall.** From 2026-11-03 until then, an ordinary number on an install straight from the Play Store (`install_source_v1 == 'google-play'`) skipped it too. Such a phone has `{"stage":"notes","direct":true}` saved; `OnboardingState.decode` now reads that as `web`, so at the next start the server is asked and an unpaid user gets the paywall. Offline, they stay on the home screen until the server can be asked. The install source still picks the per-source identity and price, and still feeds analytics.
 
 ## Verifying locally
 
@@ -32,9 +37,9 @@ With a phone connected and a **test-mode** debug build installed (`flutter run -
 ./tool/deeplink.sh --reset    # clear the app's data: back to the mobile-number screen
 ```
 
-**Test mode.** The app talks to the Evos Supabase project by default. A debug build made with `--dart-define=SUPABASE_URL=` (an empty value) has no backend, so it stands in for one: any valid number is accepted, no SMS is sent, the code is `123456`, and the payment is simulated. All three screens say so ("Test mode: no SMS is sent." on the number and code screens, "Test mode: no payment is taken." on the paywall). A release build made that way refuses at the first step instead. Test mode fetches no settings, so the web page screen shows "You're all set" unless settings are seeded on the device (see [Setting up the backend](#setting-up-the-backend)).
+**Test mode.** The app talks to the Evos Supabase project by default. A debug build made with `--dart-define=SUPABASE_URL=` (an empty value) has no backend, so it stands in for one: any valid number is accepted, no SMS is sent, the code is `123456`, and the payment is simulated. All three screens say so ("Test mode: no SMS is sent." on the number and code screens, "Test mode: no payment is taken." on the paywall). A release build made that way refuses at the first step instead. Test mode fetches no settings, so the sign-in and paywall show the app's own defaults. Its home screen shows sample plans (`lib/house/house_sample.dart`), since there is no server to make them.
 
-`onboarding.yaml` is for a test-mode build only: on a normal build it would text a code to the number it types, which belongs to a stranger. It asserts the test-mode notice before tapping "Send code", so on a normal build it fails there, having sent nothing. `review_account.yaml` is safe on any build.
+`onboarding.yaml` is for a test-mode build only: on a normal build it would text a code to the number it types, which belongs to a stranger. It asserts the test-mode notice before tapping "Send code", so on a normal build it fails there, having sent nothing. `review_account.yaml` sends no SMS and takes no payment on any build. On a normal build it needs `phone-login` deployed, because the server signs the review number in.
 
 ## Decisions
 
@@ -50,15 +55,17 @@ Made with the product owner on 2026-10-01, 2026-10-13 and 2026-10-22.
 | Backend | Supabase, like CashAlert |
 | Payment | Cashfree UPI AutoPay, auto-renewing, the same model as CashAlert: a small amount today for 24 hours, then a monthly debit |
 | Paywall layout | The same as CashAlert's |
-| After paying | A WebView of the backend's `webview_url` (2026-10-22). Before that, an "under maintenance" screen |
-| Store-review / 9931133385 | The notes screen, with local-only notes. Owner's decision 2026-10-22 |
+| After paying | The home screen (2026-12-14). Before that, a WebView of the backend's `webview_url` (2026-10-22 to 2026-12-14), and before that an "under maintenance" screen |
+| Store-review / 9931133385 | Let in with the fixed code, with no paywall. Owner's decision 2026-10-22; it lands on the home screen since 2026-12-14 (the notes screen before) |
+| A direct, untracked Play Store install | The home screen too, whatever the number, no paywall ever. Owner's decision 2026-11-03 (the notes screen before 2026-12-14) |
+| Sign-in engine | The app's own `phone-login` function (2026-12-14), the same design as CashAlert's; Supabase Auth is left for app versions already installed |
+| Home screen for everyone signed in | A house-plan tool: a plan and a building cost for a plot. Owner's decision 2026-12-14. See [03-app-flow.md](03-app-flow.md#home-screen-house-plans) |
 
 Chosen by the implementer, not confirmed by the product owner:
 
 - **A separate Supabase project from CashAlert,** which is what was then supplied (`sqvlgiqypqvjykczuhgz`). Sharing one would make a CashAlert subscriber an Evos subscriber, because both key the subscription on the phone account.
 - **The paywall invents nothing.** CashAlert's shows a star rating, a subscriber count and rotating "… just started a trial" lines that are fixed text in the app. Here those parts appear only if the backend sends them, and are blank by default. The heading pill shows the trial price rather than the word FREE, because the trial is charged.
 - **Default prices.** ₹3 for 24 hours, then ₹299 a month, until the backend says otherwise.
-- **The web page screen is full screen, with no app bar** (owner's decision, 2026-10-31, replacing the app bar with logo, name, reload and a "Log out" menu). A subscriber therefore has no Log out: switching numbers means clearing the app's data. A failed load still offers "Try again".
 
 ## Flow
 
@@ -66,24 +73,24 @@ Chosen by the implementer, not confirmed by the product owner:
 flowchart TD
     Launch([App launch]) --> Stored{Stage saved<br/>on device}
     Stored -- none or signIn --> Phone[PhoneScreen]
-    Stored -- paywall or web --> Resume[Resume there,<br/>then ask the server]
+    Stored -- paywall, web or notes --> Resume[Resume there,<br/>then ask the server]
     Phone -- code sent --> Otp[OtpScreen]
     Otp -- change number --> Phone
     Otp -- "verified, not subscribed" --> Paywall[PaywallScreen]
-    Otp -- "verified, already subscribed" --> Web[WebScreen]
-    Otp -- "review number + 123456" --> Notes[NotesListScreen, local]
-    Paywall -- mandate confirmed --> Web
+    Otp -- "verified, already subscribed" --> Home[HouseHomeScreen]
+    Otp -- "review number + 123456" --> Home
+    Otp -- "verified, direct Play install" --> Home
+    Paywall -- mandate confirmed --> Home
     Paywall -- cancelled or failed --> Paywall
-    Web -- log out --> Phone
-    Web -- subscription ended --> Paywall
-    Notes -- log out --> Phone
+    Home -- "Settings, then Log out" --> Phone
+    Home -- subscription ended --> Paywall
 ```
 
-- **The server decides who has paid.** The stage saved on the device is only what to show first. At every start, whenever the paywall or the web page comes back to the front, and on "Check again", the app asks the server and moves between paywall and web page to match. A subscriber on a new phone goes from the code screen straight to the web page. The review account is never asked about: it sits on the `notes` stage and skips the check.
+- **The server decides who has paid.** The stage saved on the device is only what to show first. At every start, and whenever the paywall comes back to the front (the return from a UPI app), the app asks the server and moves between the paywall and the home screen to match. A subscriber on a new phone goes from the code screen straight to the home screen. The review account is never asked about: it sits on the `notes` stage, which shows the home screen and which the refresh logic never touches.
 - **Offline, nothing moves.** If the server cannot be reached the device stays where it last knew it was, so a subscriber is not sent back to the paywall for having no signal.
-- **Log out** is only on the review account's Profile screen. Subscribers have none since 2026-10-31 (the web page lost its app bar), and the paywall has none by decision of 2026-10-14.
+- **Log out** is in Settings (the Profile screen, opened from the home screen's settings button), for every signed-in account. It signs out of the server. The paywall has no Log out, by decision of 2026-10-14.
 - **Links change nothing.** `notes://onboarding` (debug builds), `https://notes-f36b3.web.app/onboarding` and a Play Store referrer with `flow=onboarding` are each reported as `Deep Link Opened` and otherwise ignored.
-- **An older build's saved stage** is mapped on the first launch of this one: `maintenance` becomes the web page; `inactive` (the notes app), `details` and `member` become the mobile-number screen.
+- **An older build's saved stage** is mapped on the first launch of this one: `maintenance` becomes `web` (the home screen); `inactive` (the old notes app), `details` and `member` become the mobile-number screen.
 
 ## Screens
 
@@ -91,11 +98,10 @@ Designs: <https://claude.ai/artifact/R8sDE5Buj8BJo7E14StMTW> (the paywall there 
 
 | Screen | File | Behaviour |
 |--------|------|-----------|
-| Mobile number | [phone_screen.dart](../lib/screens/onboarding/phone_screen.dart) | With slides from the backend: a small logo-and-name header; a carousel card that takes all spare height (the slide's title, the app screenshot shown whole with rounded corners and a shadow on a light tint of the brand colour, and dots; moves on every 2 seconds and can be swiped); then "Welcome to <name>", the number field and "Send code" right under it. The carousel hides while the keyboard is open and the field keeps its focus; the field does not autofocus, so the carousel shows first. On a first launch (no settings saved on the device) the screen shows a spinner until the settings have answered and the first slide image has loaded, at most 4 seconds, so the form never appears without the carousel and then rearranges when the slides arrive; the other slide images load during that wait too. After that, and on every later launch, the saved settings draw the screen at once. **The carousel-or-not choice is frozen the first time the form is shown** (`_useCarousel` in [phone_screen.dart](../lib/screens/onboarding/phone_screen.dart)): if the saved settings have no slides but the refresh then adds some, they do not restructure a screen already on display (that late jump was the 2026-10-22 fix); the carousel appears on the next launch instead. Without slides: logo, heading and form, top-aligned, field autofocused. The field starts with a country selector (flag and calling code, India by default); tapping it opens a searchable sheet of about 190 countries, by name, code or ISO code ([country.dart](../lib/models/country.dart)). For India, "Send code" is off until the number is a valid Indian mobile (ten digits, first digit 6 to 9), and a pasted `+91 98765 43210` or `098765…` is reduced to its ten digits. For other countries the only rule is the international one, 6 digits up to 15 in all, with a leading 0 and a pasted country code removed. **Only Indian numbers can receive a code today**: `sms-hook` refuses any other with `sms_country_not_supported`, which the app shows as "We can't send codes to this country yet." Delivering elsewhere needs a second SMS provider in `sms-hook`; paying needs more than UPI AutoPay, which is India-only. Pre-filled when coming back from the code screen. |
+| Mobile number | [phone_screen.dart](../lib/screens/onboarding/phone_screen.dart) | With slides from the backend: a small logo-and-name header; a carousel card that takes all spare height (the slide's title, the app screenshot shown whole with rounded corners and a shadow on a light tint of the brand colour, and dots; moves on every 2 seconds and can be swiped); then "Welcome to <name>", the number field and "Send code" right under it. The carousel hides while the keyboard is open and the field keeps its focus; the field does not autofocus, so the carousel shows first. On a first launch (no settings saved on the device) the screen shows a spinner until the settings have answered and the first slide image has loaded, at most 4 seconds, so the form never appears without the carousel and then rearranges when the slides arrive; the other slide images load during that wait too. After that, and on every later launch, the saved settings draw the screen at once. **The carousel-or-not choice is frozen the first time the form is shown** (`_useCarousel` in [phone_screen.dart](../lib/screens/onboarding/phone_screen.dart)): if the saved settings have no slides but the refresh then adds some, they do not restructure a screen already on display (that late jump was the 2026-10-22 fix); the carousel appears on the next launch instead. Without slides: logo, heading and form, top-aligned, field autofocused. The field starts with a country selector (flag and calling code, India by default); tapping it opens a searchable sheet of about 190 countries, by name, code or ISO code ([country.dart](../lib/models/country.dart)). For India, "Send code" is off until the number is a valid Indian mobile (ten digits, first digit 6 to 9), and a pasted `+91 98765 43210` or `098765…` is reduced to its ten digits. For other countries the only rule is the international one, 6 digits up to 15 in all, with a leading 0 and a pasted country code removed. **Only Indian numbers can receive a code today.** `phone-login` accepts only Indian mobile numbers, so another country's number gets the invalid-number message. The old `sms-hook`, used by app versions before 2026-12-14, refuses any other with `sms_country_not_supported`, which the app shows as "We can't send codes to this country yet." Delivering elsewhere needs a second SMS provider in `sms-hook`; paying needs more than UPI AutoPay, which is India-only. Pre-filled when coming back from the code screen. |
 | Code | [otp_screen.dart](../lib/screens/onboarding/otp_screen.dart) | Six boxes over one hidden field, so paste and the keyboard's SMS suggestion work. The sixth digit verifies by itself; "Verify" is there too. A wrong code empties the boxes. "Resend code" appears after 30 seconds. Back, in the app bar or the system's, returns to the number. |
 | Paywall | [paywall_screen.dart](../lib/screens/onboarding/paywall_screen.dart) | CashAlert's layout without its "Log out": logo and name on top; heading with a pill; rating; preview video (or picture); up to four feature badges; the monthly price struck through beside the trial price; a rotating line of social proof; a bottom bar with the UPI app on the left and "Try Now" on the right. Each part with nothing to show is left out. Every text, icon, price and the accent colour can come from the `paywall_*` rows below; a blank text uses the app's own. While a payment runs, a full-screen **processing screen** covers the paywall (a spinner, the stage, and "keep the app open"); the system Back button leaves it and stops the wait. |
-| Notes (review number) | [notes_list_screen.dart](../lib/screens/notes_list_screen.dart), [note_editor_screen.dart](../lib/screens/note_editor_screen.dart), [profile_screen.dart](../lib/screens/profile_screen.dart) | The list (pinned "Notes" title, a profile button, a "New note" button), the editor (title and body, save, delete, swipe-to-delete with Undo) and a plain Profile with "Log out". Backed by `LocalNotesStore`, device-local, no Firebase. Shown with the app's own violet theme, outside `BrandShell`. |
-| Web page | [web_screen.dart](../lib/screens/onboarding/web_screen.dart) | Full screen, no app bar (since 2026-10-31): a WebView of `webview_url`, inside a `SafeArea`. JavaScript on; DOM storage, multiple windows, pinch zoom, and fullscreen video on (the plugin's defaults plus `enableZoom`); media may start without a tap; third-party cookies accepted; text size follows the phone's font-size setting (`setTextZoom`); WebView debugging in debug builds. A thin progress bar while a page loads. A failed main page shows "This page couldn't be loaded." and "Try again"; a failed image or script does not. Back goes back in the page's history, and closes the app when there is none. Links that are not http(s), such as `tel:`, `mailto:`, `upi:` or `whatsapp:`, open in the app that handles them (`url_launcher`). Not supported: file upload, and the page's requests for camera, microphone or location, which are denied. Blank or non-https `webview_url`: "You're all set", a line saying the page is not available yet, and "Check again". |
+| Home screen (house plans) | [house_home_screen.dart](../lib/house/house_home_screen.dart) and the other screens in [lib/house/](../lib/house/) | Shown to every signed-in user (`web` and `notes` stages). The form, History, the plan and cost, the change sheet, sharing, and Settings (language, About, Log out). Described in [03-app-flow.md](03-app-flow.md#home-screen-house-plans) |
 
 One sentence on the paywall is always shown: the statement that money will be taken every month. The backend words it in `paywall_autopay_text`, where `{trial}` and `{recurring}` become the two prices from the amount rows, so the words cannot drift from what is charged. Blank uses the app's own: "₹3 today for the first 24 hours, then ₹299 every month by UPI AutoPay. Cancel any time in your UPI app." (owner's decision, 2026-10-19; before that it could not come from the backend). Whoever edits that row is responsible for it still saying that money is taken every month.
 
@@ -105,7 +111,7 @@ One sentence on the paywall is always shown: the statement that money will be ta
 
 ## Backend
 
-Everything is in [supabase/](../supabase/), adapted from CashAlert's. It is deployed to the project. `sms-hook` has delivered a real code; **the three Cashfree functions have not handled a real request yet**.
+Everything is in [supabase/](../supabase/), adapted from CashAlert's. The rows below say what is pushed or deployed. **The 2026-12-14 migrations and functions were pushed and deployed on 2026-12-14: both migrations, `phone-login` v1, `house-generate` v1, `create-cashfree-subscription` v4, `verify-cashfree-subscription` v3.** `phone-login` answers `not_configured` until `PHONE_LOGIN_JWT_SECRET` is set. `sms-hook` has delivered a real code; **the three Cashfree functions have not handled a real request yet**.
 
 | Part | File | Role |
 |------|------|------|
@@ -114,17 +120,22 @@ Everything is in [supabase/](../supabase/), adapted from CashAlert's. It is depl
 | Video row | [migrations/20261014120000_paywall_video.sql](../supabase/migrations/20261014120000_paywall_video.sql) | Adds `paywall_video_url` |
 | SMS settings rows | [migrations/20261013130000_sms_config_rows.sql](../supabase/migrations/20261013130000_sms_config_rows.sql) | Adds the four SMS rows where the first migration ran before it had them |
 | Tables and policies | [migrations/20261013120000_evos_init.sql](../supabase/migrations/20261013120000_evos_init.sql) | `app_config`, `profiles`, `subscription_payments`, the `has_active_subscription()` function, and a trigger that makes a profile for each new sign-in |
-| Per-source web page | [migrations/20261022130000_webview_sources.sql](../supabase/migrations/20261022130000_webview_sources.sql) | `webview_sources` (`source`, `webview_url`, `is_active`), public-read like `app_config`. **Pushed 2026-10-22**. The app overrides `webview_url` with the active row matching its install source |
+| Phone sign-in tables | [migrations/20261214120000_phone_login.sql](../supabase/migrations/20261214120000_phone_login.sql) | `login_otps` and `login_sessions`, the `phone_login_*` functions (send, check, rotate, revoke, exchange), a daily cleanup job, and the private rows `phone_login_enabled` (`false` when pushed, `true` since later that day), `phone_login_test_phones`, `phone_login_test_otps` and `phone_login_hourly_cap`. Pushed 2026-12-14. |
+| House plans | [migrations/20261214130000_house_plans.sql](../supabase/migrations/20261214130000_house_plans.sql) | `house_sessions` (a signed-in user reads their own rows only; only the function writes), `house_usage` (plans per user per India-time day), `house_rates` (nine placeholder rates), the functions `house_take_quota`, `house_return_quota` and `house_quota_used`, and the private rows `house_daily_limit` (`3`), `anthropic_api_key` (blank) and `house_ai_model` (blank). **Not pushed (2026-12-14).** |
+| Per-source web page | [migrations/20261022130000_webview_sources.sql](../supabase/migrations/20261022130000_webview_sources.sql) | `webview_sources` (`source`, `webview_url`, `is_active`), public-read like `app_config`. **Pushed 2026-10-22**. Until 2026-12-14 the app used its `webview_url` as the web page; no screen reads it now |
+| App update policy | [migrations/20261104120000_app_update_config.sql](../supabase/migrations/20261104120000_app_update_config.sql) | Two public `app_config` rows, `update_min_version_code` (`0`) and `update_flexible_enabled` (`false`). **Pushed 2026-11-04** (verified live: both rows present, public, `0`/`false`, readable by anon; nothing is forced until a value is changed). See "App updates" below |
 | Per-source identity (Phase A) | [migrations/20261024120000_webview_source_identity.sql](../supabase/migrations/20261024120000_webview_source_identity.sql) | Adds the visual-identity columns to `webview_sources` (name, logo, colour, every `paywall_*` field, login carousel; drops `NOT NULL` on `webview_url`) and the private `admin_panel_secret` row. **Pushed 2026-10-24** (27 columns live, `admin_panel_secret` blank). See "Per-source app identity" below |
 | Per-source pricing (Phase B) | [migrations/20261024130000_source_pricing.sql](../supabase/migrations/20261024130000_source_pricing.sql) | Adds `plan_name`, `cashfree_plan_id`, `cashfree_trial_amount`, `cashfree_recurring_amount` (text, nullable) to `webview_sources`. **Pushed 2026-10-24** (31 columns live). Read server-side by `create-cashfree-subscription` |
 | User attribution | [migrations/20261031120000_user_attribution.sql](../supabase/migrations/20261031120000_user_attribution.sql) | Adds the latest-ad columns to `profiles` (`install_source`, `utm_*`, `campaign_id`, `adset_id`, `ad_id`, `gclid`, `attributed_at`), the `SECURITY DEFINER` RPC `save_user_attribution` (signed-in user, own row only; organic/unknown never replaces a known ad), and the private rows `meta_install_referrer_key` and `mixpanel_token`. **Pushed 2026-10-31**; both rows filled. See "Ad attribution" below |
 | Meta anon id + CAPI config | [migrations/20261102120000_meta_anon_id_and_capi.sql](../supabase/migrations/20261102120000_meta_anon_id_and_capi.sql) | Adds `profiles.meta_anon_id`, the `SECURITY DEFINER` RPC `save_meta_anon_id` (signed-in user, own row only), and the private rows `meta_capi_access_token`/`meta_capi_dataset_id`. **Pushed 2026-11-02 and verified live**; both rows blank until the owner fills them in Meta Events Manager. Backs the server-side Meta `Purchase` event in `cashfree-webhook`; see "Ad attribution" below and [10-analytics.md](10-analytics.md#facebook-meta-events) |
 | `meta-install-referrer` | [functions/meta-install-referrer/](../supabase/functions/meta-install-referrer/index.ts) | Decrypts the Meta ad in a Play install referrer (AES-256-GCM, [_shared/meta_referrer.ts](../supabase/functions/_shared/meta_referrer.ts)). Called before sign-in, so `verify_jwt = false`. Stores nothing. **Deployed 2026-10-31 and checked live** with a sample encrypted with the configured key (row `meta_install_referrer_key`); not yet with a real Meta referrer |
 | `admin-source-config` | [functions/admin-source-config/](../supabase/functions/admin-source-config/index.ts) | Service-role writer for `webview_sources`, behind the `x-admin-secret` header; backs the `admin/` panel. `verify_jwt = false` in `config.toml`. **DEPLOYED 2026-10-24 and E2E-tested.** `admin_panel_secret` is blank, so the panel is locked until the owner sets it in the Table Editor |
-| `create-cashfree-subscription` (source-aware since Phase B) | [functions/create-cashfree-subscription/](../supabase/functions/create-cashfree-subscription/index.ts) | Reads `install_source` from the request body and overlays the source's plan/price before charging (`applySourcePricing`). **Phase B edit DEPLOYED 2026-10-24** |
-| `sms-hook` | [functions/sms-hook/](../supabase/functions/sms-hook/index.ts) | Supabase Auth makes and checks the code; this delivers it through Fast2SMS |
+| `create-cashfree-subscription` (source-aware since Phase B) | [functions/create-cashfree-subscription/](../supabase/functions/create-cashfree-subscription/index.ts) | Reads `install_source` from the request body and overlays the source's plan/price before charging (`applySourcePricing`). **Phase B edit DEPLOYED 2026-10-24.** Since 2026-12-14 (not deployed): identifies the caller with `authenticatedUser`, and refuses the review number with `test_account` (403) |
+| `phone-login` | [functions/phone-login/](../supabase/functions/phone-login/index.ts), rules in [_shared/phone_login.ts](../supabase/functions/_shared/phone_login.ts), SMS in [_shared/otp_sms.ts](../supabase/functions/_shared/otp_sms.ts) | The app's own sign-in (2026-12-14): sends the code through Fast2SMS, checks it, and issues the session. `verify_jwt = false`; needs the function secret `PHONE_LOGIN_JWT_SECRET`. **Not deployed.** See [Sign-in](#sign-in) |
+| `house-generate` | [functions/house-generate/](../supabase/functions/house-generate/index.ts), shared modules `_shared/house_*.ts` | Makes and changes plans and costs for the home screen. `verify_jwt = false`; checks the token itself. **Not deployed.** See [House plans backend](#house-plans-backend) |
+| `sms-hook` | [functions/sms-hook/](../supabase/functions/sms-hook/index.ts) | Supabase Auth's send-SMS hook, used by app versions before 2026-12-14. The current sign-in does not call it. Reads the same `app_config` rows as `phone-login` |
 | `create-cashfree-subscription` | [functions/create-cashfree-subscription/](../supabase/functions/create-cashfree-subscription/index.ts) | Creates the mandate with the Cashfree id and secret and returns a session id |
-| `verify-cashfree-subscription` | [functions/verify-cashfree-subscription/](../supabase/functions/verify-cashfree-subscription/index.ts) | Asks Cashfree whether the mandate went through and records the payment. Since 2026-10-31 (deployed, v2) also sends `Payment Succeeded` to Mixpanel for a payment it records first |
+| `verify-cashfree-subscription` | [functions/verify-cashfree-subscription/](../supabase/functions/verify-cashfree-subscription/index.ts) | Asks Cashfree whether the mandate went through and records the payment. Since 2026-12-14 (not deployed) it identifies the caller with `authenticatedUser`, as `create-cashfree-subscription` does. Since 2026-10-31 (deployed, v2) also sends `Payment Succeeded` to Mixpanel for a payment it records first |
 | `cashfree-webhook` | [functions/cashfree-webhook/](../supabase/functions/cashfree-webhook/index.ts) | Records each monthly debit, failure, cancellation and expiry. This is what keeps access going after the first day. Since 2026-10-31 (deployed, v3) also sends `Payment Succeeded`, `Payment Failed`, `Subscription Cancelled` and `Subscription Expired` to Mixpanel, with the user's ad ([_shared/mixpanel.ts](../supabase/functions/_shared/mixpanel.ts)). Since 2026-11-02 (**not yet deployed**) also sends Meta a server-side `Purchase` event for the real monthly debit, with `profiles.meta_anon_id` ([_shared/meta_capi.ts](../supabase/functions/_shared/meta_capi.ts)) |
 
 Left out of the CashAlert original: push notifications, server-side Mixpanel events, the failed-debit retry job, the status-event log and the daily report.
@@ -135,8 +146,8 @@ Key and value rows, edited in the Supabase Table Editor. A third column, `is_pub
 
 | Key | Public | Meaning | Default |
 |-----|--------|---------|---------|
-| `app_name` | yes | Name shown in the interface and in the recent-apps list | `Evos` |
-| `app_logo_url` | yes | HTTPS image. Blank shows the first letter of the name on a tile | blank |
+| `app_name` | yes | Name shown in the interface and in the recent-apps list. The live row is `Ghar AI` since 2026-12-14 | `Ghar AI` (the app's own default since 2026-11-27; the migration seeded `Evos`, and `app_config.ts` on the server still falls back to `Evos`) |
+| `app_logo_url` | yes | HTTPS image. Blank shows the first letter of the name on a tile. The Ghar AI logo to host for it is `tool/app_icon/ghar_ai_logo_1024.png`; the live row still pointed at the old netlify `logo-96.png` on 2026-11-27 | blank |
 | `theme_color` | yes | `#RRGGBB`. The whole colour scheme is generated from it | `#6D28D9` |
 | `paywall_title_prefix`, `paywall_title_badge`, `paywall_title_suffix` | yes | The three parts of the heading. A blank badge shows the trial price | `1-Day`, blank, `Trial` |
 | `paywall_rating_value`, `paywall_rating_caption` | yes | Stars and the text beside them. Blank hides the row | blank |
@@ -154,7 +165,9 @@ Key and value rows, edited in the Supabase Table Editor. A third column, `is_pub
 | `paywall_social_proof_icon` | yes | Icon of the social-proof strip. `20261019120000` | blank (sparkle) |
 | `paywall_cta_text`, `paywall_upi_select_text`, `paywall_upi_sheet_title` | yes | The button, the UPI app selector with no app found, and the UPI sheet's title. Blank uses the app's own. `20261019120000` | `Try Now`, `Select UPI App`, `Pay with UPI AutoPay` |
 | `paywall_social_proofs` | yes | Rotating lines, separated by `\|`. Blank hides the strip | blank |
-| `webview_url` | yes | The **default** HTTPS page the web page screen loads, for subscribers and the review account, when no per-source page applies (see `webview_sources` below). Blank or not https shows "You're all set" instead. Added by migration `20261022120000` (pushed) | blank |
+| `webview_url` | yes | Not read by any screen since 2026-12-14. `RemoteConfig` still parses it, and the admin panel still edits the per-source column. Leave the row alone | blank |
+| `update_min_version_code` | yes | Whole number. An install whose versionCode (the number after the `+` in `pubspec.yaml`) is below it must update through Play's blocking screen before it can be used, even on the sign-in screen. `0` forces nothing. A bad value counts as `0`. Needs no app release to change. Added by migration `20261104120000` (**pushed 2026-11-04**) | `0` |
+| `update_flexible_enabled` | yes | `true` offers Play's background update when Play has a newer version (at most once a day). Anything else is off. A downloaded update is installed either way. Same migration | `false` |
 | `maintenance_title`, `maintenance_message` | yes | No longer read by the app (2026-10-22). Left in the table | see the migration |
 | `plan_name` | yes | Plan name given to Cashfree when no plan id is set | `Evos Premium Monthly` |
 | `cashfree_plan_id` | yes | A plan made in the Cashfree dashboard. Blank: the plan is described inline from the amounts | blank |
@@ -168,17 +181,32 @@ Key and value rows, edited in the Supabase Table Editor. A third column, `is_pub
 | `meta_install_referrer_key` | **no** | Meta's Install Referrer Decryption Key (Meta App Dashboard → Settings → Basic → Android, 64 hex characters), read by `meta-install-referrer`. Function secret `META_INSTALL_REFERRER_KEY` is the fallback | blank |
 | `mixpanel_token` | **no** | Mixpanel project token for server events (the same project as `analytics_keys.xml`). Blank: no server events | blank |
 | `meta_capi_access_token`, `meta_capi_dataset_id` | **no** | Meta Conversions API for App Events: the access token and the dataset id the app is linked to in Events Manager (link the app to a dataset, then generate a token for it). Read by `cashfree-webhook` to send the real monthly debit to Meta as a server-side `Purchase` event. Blank: no event sent. Added by migration `20261102120000` | blank |
+| `phone_login_enabled` | **no** | `true` lets every number sign in through `phone-login`. Anything else refuses everyone except the test phones (the review number). Turned on last in the rollout | `true` since 2026-12-14 (the migration adds it as `false`) |
+| `phone_login_test_phones`, `phone_login_test_otps` | **no** | Comma-separated lists: the test phones (the review number), and their fixed codes as `phone:code`. A test phone gets no SMS, and can sign in even while `phone_login_enabled` is not `true` | `9931133385` and `9931133385:123456` |
+| `phone_login_hourly_cap` | **no** | Most codes the whole app may send in an hour (a guard against SMS pumping). A missing or bad value means 5000, the default in the code | `500` |
+| `house_daily_limit` | **no** | Plans a user may make a day, new or changed (costs are free). A missing or bad value means 3 | `3` |
+| `anthropic_api_key` | **no** | Key for the Anthropic API, used only for wishes and change requests. Blank: plans still come from the built-in rules, and change requests are refused with `changes_unavailable` | blank |
+| `house_ai_model` | **no** | The model for wishes and changes. Blank uses `claude-opus-5-5` (`DEFAULT_HOUSE_AI_MODEL` in [house_ai_claude.ts](../supabase/functions/_shared/house_ai_claude.ts)) | blank |
 
 - **The Cashfree id and secret never reach the app.** They are private rows, read only by edge functions with the service role. The app receives a single-use session id. Never mark either row public.
 - The app keeps the last settings it fetched on the device, so the next start is already branded before the network answers, and still is with no network. A missing row, a blank value or a bad one (a colour that is not `#RRGGBB`, a negative price, an `http:` image) falls back to the default rather than breaking a screen. Parsing is in [remote_config.dart](../lib/models/remote_config.dart).
-- **The launcher icon and the name under it do not change with the backend.** Android fixes them when the app is built. The home-screen name is "Evos" and the icon is the Evos mark (both since 2026-10-14). The icon is made from [tool/app_icon/](../tool/app_icon/): see 01-overview.
+- **The launcher icon and the name under it do not change with the backend.** Android fixes them when the app is built. The home-screen name is "Ghar AI" and the icon is the Ghar AI logo (since 2026-11-27). The icon is made from [tool/app_icon/](../tool/app_icon/): see 01-overview.
 - The two amounts are read twice: by the app to show them, and by the server to charge them. Both read the same rows.
 
 ### Sign-in
 
-`signInWithOtp` and `verifyOTP` on Supabase Auth, called from [evos_backend.dart](../lib/services/evos_backend.dart). The number is always sent as `+91` and ten digits.
+Since 2026-12-14 the app signs in through its own `phone-login` edge function ([phone_login.dart](../lib/services/phone_login.dart) on the device, [functions/phone-login/](../supabase/functions/phone-login/index.ts) on the server, with the rules in [_shared/phone_login.ts](../supabase/functions/_shared/phone_login.ts)). Supabase Auth is not asked. The function sends the code through Fast2SMS, using the `app_config` rows that `sms-hook` used, checks it, and issues:
 
-The pure-Dart `supabase` client keeps a session in memory only, so the app saves it itself: each new or refreshed session is written to the device as JSON, and put back before the first call that needs it. A session the server refuses (revoked, or the account deleted) is dropped and the user signs in again.
+- an access token good for one hour, in the JWT shape the database accepts, signed with the project's legacy JWT secret (function secret `PHONE_LOGIN_JWT_SECRET`);
+- a refresh token good for 60 days, which is replaced at every renewal. The token just replaced still renews for 72 hours, so a reply lost on a phone's network does not sign the user out.
+
+Limits, against SMS pumping and guessing: a code is sent at most once every 30 seconds per phone; 5 codes an hour and 10 a day per phone; 20 an hour per network; the whole app is capped per hour (`phone_login_hourly_cap`). A code lasts 5 minutes and locks after 5 wrong tries; 10 wrong codes a day per phone are refused.
+
+The number is always sent as `+91` and ten digits. Only Indian mobile numbers are accepted; another number gets `invalid_phone`.
+
+On the device, `SupabaseEvosBackend` builds its Supabase client with `accessToken:`, so every call carries the user's token and the client never touches `auth`. A session saved by a build that used Supabase Auth is exchanged once for one of ours (`exchange`). Only a 401 from the function signs the device out. A network failure keeps the session and tries again later.
+
+The session is kept in `shared_preferences` under `evos_session_v1`, and renewed by `PhoneLogin`, one renewal at a time.
 
 The SMS is not read automatically. The code field carries the one-time-code autofill hint, so a keyboard that offers the code from Messages can fill it. CashAlert uses the SMS User Consent API; this app does not.
 
@@ -211,7 +239,7 @@ sequenceDiagram
 - **A late approval lets the user in by itself.** After a cancel, a pending result or a decline, `checkLastAttempt()` keeps asking the server for up to `backgroundLimit` (60 s) without holding any screen; if the bank approves and the user is still on the paywall, they are let in. A new Try Now (a new attempt id) makes the background check give up.
 - **A payment still being confirmed is not called a failure.** If Cashfree has not confirmed within the hold the paywall says so; the background check, the next return to the front, or the next app start then lets a completed payment in.
 - **A failure says why.** `create-cashfree-subscription` returns a `code` with every failure: `cashfree_keys_missing`, `email_domain_missing`, `phone_not_indian`, `cashfree_auth_failed` (Cashfree answered 401 or 403: wrong id or secret, or keys from the other environment), `cashfree_rejected_<status>`, `cashfree_error_<status>`, `config_unreadable`, `server_error`. The app shows it as "Error code: …" under "Something went wrong on our side", and sends it as the `reason` of `Checkout Failed`. The full message is in the function's log, and in a debug build's log as `[evos] Backend call failed`.
-- **Asking to pay when already subscribed** gets a 409 from the server, and the app simply lets the user in.
+- **Asking to pay when already subscribed** gets a 409 from the server, and the app simply lets the user in to the home screen.
 - **Tapping "Try Now" again starts a new attempt** with its own subscription id; answers about the previous id are ignored (`_attempt`/`_lastSubscriptionId`). The server still refuses a *new* subscription only once the first is confirmed (inherited from CashAlert), so two taps can still create two mandates server-side.
 - Whether the subscription is active is the SQL function `has_active_subscription()`: trial or active and not past its end date, or cancelled but still inside the period already paid for.
 
@@ -226,9 +254,11 @@ flowchart LR
     OnboardingStore <--> OnboardingController
     OnboardingController -- stage --> AppGate
     AppGate --> BrandShell
-    BrandShell --> Phone[PhoneScreen] & Otp[OtpScreen] & Paywall[PaywallScreen] & Web[WebScreen]
-    Phone & Otp --> PhoneAuthController --> EvosBackend
+    AppGate --> HouseHomeScreen
+    BrandShell --> Phone[PhoneScreen] & Otp[OtpScreen] & Paywall[PaywallScreen]
+    Phone & Otp --> PhoneAuthController --> PhoneLogin --> EvosBackend
     Paywall --> PurchaseController --> PaymentGateway --> EvosBackend
+    HouseHomeScreen --> HouseActions --> EvosBackend
     RemoteConfigController --> EvosBackend
     RemoteConfigController -- name, colour, text --> BrandShell
     EvosBackend --> Supabase[(Supabase)]
@@ -240,21 +270,22 @@ flowchart LR
 | `InstallReferrerService` | [install_referrer_service.dart](../lib/services/install_referrer_service.dart), [MainActivity.kt](../android/app/src/main/kotlin/com/spacewire/evos/MainActivity.kt) | Reads the Play Store install referrer through a method channel, for analytics |
 | Review account | [review_account.dart](../lib/models/review_account.dart) | The store-review number and code |
 | `DeepLinkService` | [deep_link_service.dart](../lib/services/deep_link_service.dart) | Receives links from the platform, for analytics |
-| `EvosBackend` | [evos_backend.dart](../lib/services/evos_backend.dart), [supabase_options.dart](../lib/supabase_options.dart) | Sign-in, settings, subscription status and the two payment functions. `SupabaseEvosBackend`, or `UnconfiguredEvosBackend` (test mode) with no project |
+| `EvosBackend` | [evos_backend.dart](../lib/services/evos_backend.dart), [supabase_options.dart](../lib/supabase_options.dart) | Sign-in (through `PhoneLogin`), settings, subscription status, the two payment functions and the house-plan functions. `SupabaseEvosBackend`, or `UnconfiguredEvosBackend` (test mode) with no project |
 | `PaymentGateway` | [payment_gateway.dart](../lib/services/payment_gateway.dart), [PaymentsChannel.kt](../android/app/src/main/kotlin/com/spacewire/evos/payments/PaymentsChannel.kt) | Cashfree UPI AutoPay, or the simulated stand-in |
+| `PhoneLogin` | [phone_login.dart](../lib/services/phone_login.dart), [backend_failure.dart](../lib/services/backend_failure.dart) | The app's own sign-in on the device: sends and checks the code, keeps and renews the session, exchanges an older Supabase Auth session once |
+| `HouseHomeScreen`, `HouseActions` | [lib/house/](../lib/house/) | The home screen for everyone signed in, and the calls that make and change its plans and costs ([house_providers.dart](../lib/house/house_providers.dart)) |
 | `OnboardingStore` | [onboarding_store.dart](../lib/services/onboarding_store.dart) | The stage, the session and the last settings, on the device |
 | `RemoteConfig` | [remote_config.dart](../lib/models/remote_config.dart) | The settings, with defaults and parsing |
 | `OnboardingState` | [onboarding.dart](../lib/models/onboarding.dart) | The stage, the review-account flag, and their JSON form |
 | `OnboardingController`, `RemoteConfigController`, `PhoneAuthController`, `PurchaseController` | [providers.dart](../lib/providers.dart) | Stage and entitlement; settings; sending and checking the code; starting the subscription |
 | `BrandShell`, `BrandLogo`, `BrandHeader` | [brand.dart](../lib/widgets/brand.dart) | Apply the backend's name and colour to every screen; draw the logo |
-| `WebScreen` | [web_screen.dart](../lib/screens/onboarding/web_screen.dart) | The WebView (`webview_flutter`, `webview_flutter_android`) and its settings; `url_launcher` for non-web links |
 | `AppGate` | [app_gate.dart](../lib/screens/app_gate.dart) | Root widget; renders the screen for the current stage |
 
 ### Per-source app identity: the `webview_sources` table
 
-The whole app face can depend on where the install came from. A Play link tagged `utm_source=filmyface` makes the app use the name, logo, theme colour, paywall fields, login carousel and web page saved for `filmyface`, instead of the global `app_config` values — one install source behaves like a separate white-label app.
+The whole app face can depend on where the install came from. A Play link tagged `utm_source=filmyface` makes the app use the name, logo, theme colour, paywall fields, login carousel and prices saved for `filmyface`, instead of the global `app_config` values — one install source behaves like a separate white-label app.
 
-**Phase A (2026-10-24): visual identity.** Name, logo, colour, every paywall field, the login carousel and `webview_url`.
+**Phase A (2026-10-24): visual identity.** Name, logo, colour, every paywall field, the login carousel and (until 2026-12-14) `webview_url`.
 
 **Phase B (2026-10-24): plan and prices.** `cashfree_trial_amount`, `cashfree_recurring_amount`, `cashfree_plan_id`, `plan_name` are now per-source columns too. The paywall *display* reads them through the same overlay as everything else; the amount a customer is *charged* is read **server-side** by `create-cashfree-subscription` (`loadAppConfig(installSource)` → `applySourcePricing`, best-effort, global price on any error). The device sends only its install source in the request body, never an amount, so display and charge both come from the same table row and cannot drift.
 
@@ -266,7 +297,7 @@ The whole app face can depend on where the install came from. A Play link tagged
 | `is_active` | `false` hides the row (the policy returns active rows only), without deleting it |
 | one column per app_config key | Named exactly as its `app_config` key (`app_name`, `app_logo_url`, `theme_color`, every `paywall_*` field, `login_slide_images`, `login_slide_titles`, `webview_url`, …). `NULL` = inherit the global value; non-NULL (even empty) = override (empty hides that part) |
 
-Added by migration `20261024120000_webview_source_identity.sql` (Phase A columns) on top of `20261022130000_webview_sources.sql` (the original `source`/`webview_url`/`is_active`).
+Added by migration `20261024120000_webview_source_identity.sql` (Phase A columns) on top of `20261022130000_webview_sources.sql` (the original `source`/`webview_url`/`is_active`). Since 2026-12-14 no screen reads the `webview_url` column; every other column still applies.
 
 How it works:
 
@@ -324,15 +355,15 @@ These keys in `shared_preferences` (and the referrer and attribution keys listed
 
 | Key | Holds |
 |-----|-------|
-| `onboarding_v1` | `{"stage": "paywall"}`. One of `signIn`, `paywall`, `web`, `notes`; `"review": true` is added for the review account (always with `notes`) |
-| `local_notes_v1` | The review account's notes, as a JSON list. See `LocalNotesStore` |
-| `evos_session_v1` | The Supabase session as JSON (access and refresh tokens) |
+| `onboarding_v1` | `{"stage": "paywall"}`. One of `signIn`, `paywall`, `web`, `notes`; `"review": true` for the review account (always with `notes`). Older builds also saved `"direct": true` |
+| `house_language_v1` | `hi` or `en`: the home screen's language, chosen in Settings. Hindi when missing |
+| `evos_session_v1` | The session as JSON: the access and refresh tokens from `phone-login` (2026-12-14), or a Supabase Auth session saved by an older build |
 | `evos_config_v1` | The public settings as last fetched |
 
 - The stage is loaded before `runApp`, so the first frame is already the right interface.
 - A missing, corrupt or unrecognised stage decodes to `signIn`: signing in again is always safe.
-- The `notes` stage only ever belongs to the review account. Stages saved by older builds: `maintenance` decodes to `web`; `inactive` (the old notes app), `details` and `member` to `signIn`.
-- A stage past sign-in with no session on the device is shown as sign-in, unless it is the review account, which has no session.
+- The `notes` stage belongs to the review account only. Stages saved by older builds: `notes` without `review` decodes to `web`; `maintenance` decodes to `web`; `inactive` (the old notes app), `details` and `member` to `signIn`.
+- A stage past sign-in with no session on the device is shown as sign-in. The review account has a session too, so this check applies to it normally: if the session dies, it signs in again and lands back on the home screen.
 - The mobile number and the code are never stored. Clearing the app's data removes all of these, and `install_referrer_checked`, `install_referrer_attempts`, `install_source_v1` and the attribution keys: `attribution_latest_v1`, `attribution_first_v1` (JSON of `Attribution`), `attribution_synced_v1` (the last one saved on the server), `attribution_install_here_v1`, `meta_referrer_settled_v1`, `meta_referrer_attempts_v1`. Native code keeps its own copy of the latest and first ad (`analytics_install_source` preferences) so a Mixpanel reset does not lose them.
 - Each step is reported to analytics, without the number or the code. The events are in [10-analytics.md](10-analytics.md#onboarding).
 
@@ -340,12 +371,23 @@ These keys in `shared_preferences` (and the referrer and attribution keys listed
 
 The project is `sqvlgiqypqvjykczuhgz` (`https://sqvlgiqypqvjykczuhgz.supabase.co`), created 2026-10-13, and its URL and publishable key are the defaults in [supabase_options.dart](../lib/supabase_options.dart). **Done on 2026-10-13: steps 1 to 5** (linked, both migrations applied, four functions deployed, Send SMS hook set, Phone enabled, SMS rows filled with CashAlert's values). **Not done: the Cashfree part of step 6, and step 7.** All of them change a live project and need the owner's go-ahead. The Supabase CLI is at `~/.local/bin/supabase` and is logged in to the account that owns the project.
 
+**Half done (2026-12-14): the rollout of the app's own sign-in and the home screen.** Steps 2 and 3 were done on 2026-12-14, on the owner's instruction ("deploy the database and backend changes"); step 1 was done later the same day (the secret was first checked against the project's legacy `anon` key), and the review number was then signed in and used against the Data API, the gateway and `house-generate` as a live check. Steps 4 and 5 were done that evening. Step 6 remains:
+
+1. Set the function secret `PHONE_LOGIN_JWT_SECRET` to the project's legacy JWT secret. Without it, `phone-login` signs nothing.
+2. Push `supabase/migrations/20261214120000_phone_login.sql` and `supabase/migrations/20261214130000_house_plans.sql`.
+3. Type-check, then deploy `phone-login`, `house-generate`, `create-cashfree-subscription` and `verify-cashfree-subscription`. Run `deno check` on each first; `supabase functions deploy` does not type-check.
+4. Test with the review number 9931133385 on a normal build: no SMS, the code `123456`, then the home screen.
+5. Set `phone_login_enabled` to `'true'`. Until then only the test phones can sign in.
+6. Replace the nine placeholder rates in `house_rates` with the owner's rates. Set `anthropic_api_key` (and `house_ai_model`, if not the default) only when wishes and change requests should go to the AI.
+
+`sms-hook` and Supabase Auth stay as they are: app versions installed before 2026-12-14 still sign in through them.
+
 [tool/setup_backend.sh](../tool/setup_backend.sh) does steps 1, 2 and 5: `deploy` links, pushes the schema and deploys the four functions; `check` reports, read-only, what the project has. The SMS settings are four `app_config` rows, not function secrets, so there is nothing to push for them. (`secrets` pushes an optional `supabase/functions/.env`; a secret is used only when its row is empty.)
 
 1. **Link the project:** `supabase link --project-ref sqvlgiqypqvjykczuhgz`.
 2. **Apply the schema:** `supabase db push`.
 3. **Deploy the functions** (step 5 below, done by the script) so the hook has a URL to point at.
-4. **SMS.** (The Phone provider form will not save with empty Twilio fields; any placeholder text works, and the hook makes them unused.) Authentication → Hooks → Send SMS hook → HTTPS, `https://sqvlgiqypqvjykczuhgz.supabase.co/functions/v1/sms-hook`; save and copy the secret. Authentication → Sign In / Providers → Phone → enable. Then fill four `app_config` rows: `fast2sms`, `fast2sms_dlt_sender_id` and `fast2sms_dlt_te_id` with the values from CashAlert's `app_config`, and `send_sms_hook_secret` with the secret just copied. With CashAlert's template the SMS wording is CashAlert's until Evos has its own DLT template.
+4. **SMS** (for app versions before 2026-12-14, which sign in through Supabase Auth). (The Phone provider form will not save with empty Twilio fields; any placeholder text works, and the hook makes them unused.) Authentication → Hooks → Send SMS hook → HTTPS, `https://sqvlgiqypqvjykczuhgz.supabase.co/functions/v1/sms-hook`; save and copy the secret. Authentication → Sign In / Providers → Phone → enable. Then fill four `app_config` rows: `fast2sms`, `fast2sms_dlt_sender_id` and `fast2sms_dlt_te_id` with the values from CashAlert's `app_config`, and `send_sms_hook_secret` with the secret just copied. With CashAlert's template the SMS wording is CashAlert's until Evos has its own DLT template.
 5. **Deploy the functions:** `supabase functions deploy` for each of `sms-hook`, `create-cashfree-subscription`, `verify-cashfree-subscription`, `cashfree-webhook`. Type-check first with `deno check <fn>/index.ts` (Deno is installed at `/opt/homebrew/bin/deno`; `supabase functions deploy` bundles via esbuild and does not type-check).
 6. **Fill in `app_config`:** `cashfree_app_id`, `cashfree_secret_key`, `customer_email_domain`, and the brand and paywall rows. Leave `cashfree_environment` as `sandbox` until tested.
 7. **Cashfree dashboard:** enable Subscriptions, add the webhook URL `https://<ref>.supabase.co/functions/v1/cashfree-webhook`, and ask Cashfree to whitelist the package `com.spacewire.evos` for production.
@@ -356,9 +398,23 @@ The project is `sqvlgiqypqvjykczuhgz` (`https://sqvlgiqypqvjykczuhgz.supabase.co
      --dart-define=SUPABASE_URL=https://<ref>.supabase.co \
      --dart-define=SUPABASE_ANON_KEY=<publishable key>
    ```
-9. **Set `webview_url`** once migration `20261022120000_webview_url.sql` is pushed (step 2), to the https page subscribers should see.
+9. **Nothing to set for the home screen.** `webview_url` is no longer read (2026-12-14).
 
-The Play Store reviewer needs nothing here: the review account is handled in the app ([above](#the-review-account)).
+The Play Store reviewer needs nothing here beyond the rollout above: the review number is signed in by `phone-login` (see [The review account](#the-review-account)).
+
+## House plans backend
+
+The home screen's plans and costs are made by the `house-generate` edge function ([functions/house-generate/](../supabase/functions/house-generate/index.ts)) with the shared modules in [_shared/](../supabase/functions/_shared/) (`house_*.ts`). **Nothing is pushed or deployed yet (2026-12-14).** The app calls it through `EvosBackend` (`houseQuota`, `houseSessions`, `makeNaksha`, `changeNaksha`, `makeKharcha`); a refusal comes back as a `HouseFailure`.
+
+- **Actions** (a POST with a JSON body, and the user's token checked by `authenticatedUser`): `quota`; `naksha` with `inputs` (a new plot) or `session_id` (a plot that has only a cost); `regenerate` with `session_id` and `changes`; `kharcha` with `session_id` or `inputs`.
+- **Who may use it:** `naksha`, `regenerate` and `kharcha` need a live subscription (the same rule as `has_active_subscription`, read from `profiles`) or a login test phone (the review number). Anyone else gets `subscription_required` (403), and nothing is spent; the app then asks the server again and shows the paywall. `quota` needs only a sign-in.
+- **Refusals** are `{ error }` replies, some with a `field` or the `quota`: `subscription_required`, `invalid_input`, `daily_limit`, `too_many` (a cost sheet for a new plot beyond the day's cap of 40), `changes_unavailable` (no AI key), `changes_failed` (the AI gave no answer; the plan is given back), `changes_not_applied` (the AI answered but nothing could be drawn; the plan is **not** given back, so the wording of a request cannot be used to make free paid AI calls), `has_plan`, `no_plan`, `not_found`, `rates_unavailable`, `generate_failed`.
+- **Quota.** A new plan and a change each take one of the user's `house_daily_limit` plans for the India-time day (`house_take_quota`), and a failed one gives it back (`house_return_quota`). A cost takes no plan.
+- **Layout is our code, not the AI.** [house_program.ts](../supabase/functions/_shared/house_program.ts) decides the rooms a plot gets by rule. [house_layout.ts](../supabase/functions/_shared/house_layout.ts) packs them in bands from the road to the back: small rooms in a column or boxed into a back corner of a main room, the stairs in the same front corner on every floor, one door into every room. The AI never places walls.
+- **The AI is asked only for wishes or a change.** A plain form is planned by the rules and costs nothing. [house_ai.ts](../supabase/functions/_shared/house_ai.ts) builds the prompt (the pincode is left out), checks and tidies the answer, and falls back to the rules on any failure. [house_ai_claude.ts](../supabase/functions/_shared/house_ai_claude.ts) is the only file that imports the Anthropic SDK (`npm:@anthropic-ai/sdk@1.20.0`), with the model from `house_ai_model`.
+- **Cost.** [house_cost.ts](../supabase/functions/_shared/house_cost.ts): plot width times depth times floors, times the rate from `house_rates` for the quality and scope, split by fixed percentage shares. The total is rounded to 1,000 rupees with a ±10% range.
+- **Storage.** `house_sessions` holds each plot's form, its status, its plan and its cost, and whether the plan came from the AI or the rules (`naksha_source`). A signed-in user can read their own rows and nothing else; only the function writes. The app reads the 30 most recent.
+- **Settings** are the private `app_config` rows in [the table above](#settings-the-app_config-table): `house_daily_limit`, `anthropic_api_key`, `house_ai_model`. The rates are the table `house_rates`.
 
 ## Platform setup
 
@@ -380,7 +436,7 @@ The domain is Firebase Hosting of the `notes-f36b3` project. The site to deploy 
 
 Deploy, once, from the repository root: `brew install firebase-cli`, `firebase login`, `firebase deploy --only hosting`. Android verifies the domain when the app is installed, so a phone that installed the APK before the deploy needs to reinstall it (or `adb shell pm verify-app-links --re-verify com.spacewire.evos`).
 
-Until then, a tester on Android 12 or later can approve the domain by hand, once: Settings → Apps → Evos → Set as default (Open by default) → Add link → tick `notes-f36b3.web.app`.
+Until then, a tester on Android 12 or later can approve the domain by hand, once: Settings → Apps → Ghar AI → Set as default (Open by default) → Add link → tick `notes-f36b3.web.app`.
 
 The file it serves, at `https://notes-f36b3.web.app/.well-known/assetlinks.json`:
 
@@ -415,26 +471,44 @@ adb shell am start -a android.intent.action.VIEW -d "https://notes-f36b3.web.app
 
 ### iOS
 
-Not configured. The payment code is Android-only: on iOS the paywall would find no UPI apps. The WebView and phone sign-in have no iOS-specific code but have never been built for iOS. The Google sign-in URL scheme was removed from `Info.plist` on 2026-10-22.
+Not configured. The payment code is Android-only: on iOS the paywall would find no UPI apps. The phone sign-in and the home screen have no iOS-specific code but have never been built for iOS. The Google sign-in URL scheme was removed from `Info.plist` on 2026-10-22.
 
 ## Tests
 
 - [onboarding_logic_test.dart](../test/onboarding_logic_test.dart): link and referrer matching, stage encoding including older builds' values and the review flag, the mobile-number rules, and `RemoteConfig` parsing and fallbacks.
-- [onboarding_flow_test.dart](../test/onboarding_flow_test.dart): widget tests that pump the real `NotesApp`: a plain launch and links (reported, nothing else), the review account (no SMS, fixed code, onto the local notes screen, a note created and kept across a restart, log out without the server), the number and code screens (validation, failure, retry, wrong code, resend, change number), the paywall (backend text, icons, prices and colour, the video card's size, UPI app choice, success, decline, cancel, pending, already subscribed), the web page screen (no URL, Check again picking one up, http refused; the WebView itself cannot exist in a widget test), log out, and restarts (lapsed subscription, missed payment, offline, refused session, older builds' stages).
+- [phone_login_test.dart](../test/phone_login_test.dart): the device side of the sign-in, with a fake `phone-login` function.
+- [onboarding_flow_test.dart](../test/onboarding_flow_test.dart): widget tests that pump the real `NotesApp`: a plain launch and links (reported, nothing else), the number and code screens (validation, failure, retry, wrong code, resend, change number), the review number (no SMS, the fixed code, onto the home screen with no paywall and no subscription check), a direct Play install (an ordinary number onto the home screen with a real session; a tracked-source or never-resolved install still sees the paywall; log out really signs out; persistence across a restart), the paywall (backend text, icons, prices and colour, the video card's size, UPI app choice, success, decline, cancel, pending, already subscribed), and restarts (lapsed subscription, missed payment, offline, refused session, older builds' stages).
+- [house_flow_test.dart](../test/house_flow_test.dart) and [house_models_test.dart](../test/house_models_test.dart): the home screen (the form, the plan and the cost, changes, History, Settings and the language) and the models it reads from the server.
 - [analytics_test.dart](../test/analytics_test.dart): the events the flow sends, in order, and that neither the number nor the code is among them.
-- [support/harness.dart](../test/support/harness.dart): the fake backend, fake gateway and launch helper the two widget-test files share.
-- [onboarding.yaml](../.maestro/flows/onboarding.yaml) and [review_account.yaml](../.maestro/flows/review_account.yaml): the whole journey in test mode, and the review account, on a device. Written 2026-10-22, not run yet. Their predecessor `onboarding_deeplink` passed on 2026-10-19.
+- [support/harness.dart](../test/support/harness.dart): the fake backend, fake gateway and launch helper the widget-test files share.
+- Edge functions: `/opt/homebrew/bin/deno test --allow-net --allow-env supabase/functions/_shared/` (152 tests on 2026-12-14), including the house and phone-login rules.
+- [onboarding.yaml](../.maestro/flows/onboarding.yaml) and [review_account.yaml](../.maestro/flows/review_account.yaml): the whole journey in test mode, and the review account, on a device. Rewritten 2026-12-14 for the home screen; not run on a device since.
+
+The flutter test total is 307 (2026-12-14).
 
 ## What is not verified
 
-- **Parts of sign-in.** Working on the test phone against the live project (2026-10-13): the settings fetch, a code sent and verified for a new number, the session saved, the paywall reached. Not seen: a returning number, a wrong or expired code from the real server, resend, a session restored after a restart or refreshed after it expires, log out, and the status check answering "subscribed".
+- **The 2026-12-14 change, against a server.** The migrations are pushed and the functions deployed (2026-12-14). Seen on the live project: the tables, policies, grants and private rows as written; `house_take_quota` giving 1, 2, then -1 for a limit of 2 and 1 after a refund (in a block that was rolled back); each function refusing a call with no token or a forged one. Not seen: `phone-login` answering a real request (the code, the limits, the refresh rotation, the 72-hour grace), the review number signing in through the server on a normal build, the home screen's plans made by the server, a Claude call (no key set), and the rates (placeholders). The tests cover the rules with fakes.
+- **Sign-in on the live project, the old way (2026-10-13, Supabase Auth).** Working on the test phone: the settings fetch, a code sent and verified for a new number, the session saved, the paywall reached. Not seen then: a returning number, a wrong or expired code from the real server, resend, a session restored after a restart or refreshed after it expires, log out, and the status check answering "subscribed". The new path has not been run at all.
 - **The three Cashfree functions.** Deployed, which means they bundled, but none has handled a real request. `sms-hook` has.
 - **A real payment.** `CashfreePaymentGateway` and `PaymentsChannel.kt` compile and the app builds with the SDK, but the Cashfree sheet has never been opened from this app, in sandbox or production. That `action_cancelled` is the SDK's code for a user cancel was read from the SDK's classes, not observed.
 - **A backend-supplied logo, preview picture, preview video or carousel image.** Only the letter tile has been seen on a device. The carousel is covered by widget tests (slides, auto-advance, swipe, keyboard, slow first launch), and was seen on the test phone from a fresh install on 2026-10-21 with the backend's placeholder images. The video's failure path is covered by a widget test; playback is not.
-- **The web page screen on a phone.** The WebView, its settings, back navigation, external links and the error view have not run on a device.
-- **The review account's notes on a phone.** The local notes screen, create/edit/delete, persistence across a restart and log out are covered by widget tests only.
-- **A Play Store referrer reaching the app.** Tried on 2026-10-22 on the live build: Play withheld it every time; see [07-known-issues.md](07-known-issues.md#deep-link-onboarding). It now matters for attribution only.
+- **The home screen on a phone.** The form, the drawing, the change sheet, History, Settings, the language and the share sheet have not run on a device. Test mode shows sample plans only.
+- **A Play Store referrer reaching the app.** Tried on 2026-10-22 on the live build: Play withheld it every time; see [07-known-issues.md](07-known-issues.md#deep-link-onboarding). It matters for attribution and the per-source identity and price.
 
 ## Open items
 
 Listed in [07-known-issues.md](07-known-issues.md#deep-link-onboarding).
+
+## App updates
+
+The app runs Google Play's own in-app update screens, switched from `app_config` with no app release. The app adds no dialog, banner or text of its own.
+
+- **Forced** (Play's immediate update): `update_min_version_code` above the installed versionCode. The user cannot use the app until they update, including on the sign-in screen. If they back out of Play's screen it opens again, unless it closed in under a second (Play closed it itself), so it cannot loop.
+- **Optional** (Play's flexible update): `update_flexible_enabled` = `true` and Play has a newer version. Offered when the app returns to the foreground (never at launch), at most once per 24 hours (a clock set back counts as a day gone), downloads in the background. A downloaded update is installed at the next app open, or once the whole app has been in the background for 30 seconds, never while it is in use. This holds even if the switch was turned off since.
+- **Never forces what Play cannot deliver:** a staged rollout that has not reached the phone, a Play version below the minimum, or immediate updates not allowed all let the user in (falling back to the optional offer if it is on).
+- **Fails open everywhere:** no Play Store, a debug or sideloaded install (`ERROR_APP_NOT_OWNED`), a 3-second timeout, a network error, a backend outage or a bad value all leave the app working normally. The policy is read without sign-in, timed out at 3 s and cached in memory for 1 hour.
+- **While Play installs an update, the app process is stopped for a few seconds.** Nothing time-critical (for example a payment waiting on the UPI app's return) should be started right before a forced check; a forced update does not wait for one.
+- **Roll out:** upload version N and N+1 to the internal testing track (or use internal app sharing), install N from Play, then set `update_min_version_code` to N+1's versionCode (forced) or `update_flexible_enabled` to `true` (optional). To roll back, set them to `0` and `false`.
+
+Code: [update_decision.dart](../lib/models/update_decision.dart) (the rules, a pure function), [app_update_controller.dart](../lib/services/app_update_controller.dart), [update_lifecycle.dart](../lib/widgets/update_lifecycle.dart) (the launch check before the first screen, capped at 2.5 s, and a check on each return to the foreground). Events: [10-analytics.md](10-analytics.md#app-updates).
