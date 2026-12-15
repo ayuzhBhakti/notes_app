@@ -1,4 +1,4 @@
-# Evos website settings for an Apache host such as Hostinger.
+# Ghar AI website settings for an Apache host such as Hostinger.
 # If the host already has a .htaccess file, add these lines to it instead of replacing it.
 # This file's name starts with a dot, so macOS hides it: check it is included in every upload.
 

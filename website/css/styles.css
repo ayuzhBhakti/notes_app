@@ -1,7 +1,7 @@
 /*
- * Evos website. Built the same way as the CashAlert site (plain HTML, one stylesheet, Poppins), in
- * the violet of the Evos app icon (tool/app_icon/evos_rounded.svg), so the site and the icon on the
- * home screen look like one product.
+ * Ghar AI website. Built the same way as the CashAlert site (plain HTML, one stylesheet, Poppins), in
+ * the violet of the Ghar AI app icon (tool/app_icon/ghar_ai/c_letter.svg), so the site and the icon
+ * on the home screen look like one product.
  */
 :root {
   --violet: #6D28D9;
@@ -104,35 +104,20 @@ strong { color: var(--text); font-weight: 600; }
 .page-hero { padding: 60px 0 36px; text-align: center; background: radial-gradient(900px 400px at 50% -10%, #EDE4FD 0%, transparent 70%), var(--bg); }
 .page-hero p { max-width: 640px; margin: 14px auto 0; font-size: 1.05rem; }
 
-/* ── Phone with the notes list, drawn in HTML from notes_list_screen.dart and note_tile.dart ── */
+/* ── Phone with a real screenshot of the app (store/play/raw) ── */
 .phone-stage { display: flex; justify-content: center; padding: 12px 0; }
 .phone {
-  position: relative; width: 290px; max-width: 80vw; aspect-ratio: 9 / 18.5;
-  background: #15131A; border-radius: 44px; padding: 11px; box-shadow: var(--shadow-lg);
+  position: relative; width: 290px; max-width: 80vw; aspect-ratio: 387 / 860;
+  background: #15131A; border-radius: 44px; padding: 11px; box-shadow: var(--shadow-lg); box-sizing: content-box;
 }
-.screen {
-  position: relative; height: 100%; border-radius: 34px; overflow: hidden; background: #FDFBFF;
-  font-size: 12px; line-height: 1.35; display: flex; flex-direction: column; text-align: left;
-}
-.scr-status { display: flex; justify-content: space-between; padding: 12px 22px 4px; font-size: 10px; font-weight: 600; }
-.scr-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px 12px; }
-.scr-bar b { font-size: 17px; font-weight: 500; }
-.scr-avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--violet-50); color: var(--violet); display: grid; place-items: center; font-weight: 600; font-size: 11px; }
-.scr-row { padding: 9px 16px; border-bottom: 1px solid var(--divider); }
-.scr-row .t { display: flex; justify-content: space-between; gap: 8px; }
-.scr-row b { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.scr-row small { font-size: 9.5px; color: var(--hint); white-space: nowrap; }
-.scr-row small.saving { color: var(--violet); font-weight: 600; }
-.scr-row p {
-  font-size: 10.5px; margin-top: 2px; color: var(--text-2);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.scr-fab {
-  position: absolute; right: 14px; bottom: 18px; display: flex; align-items: center; gap: 6px;
-  background: #EADDFF; color: #21005D; font-weight: 600; font-size: 11px;
-  padding: 11px 14px; border-radius: 14px; box-shadow: var(--shadow-md);
-}
-.scr-fab svg { width: 14px; height: 14px; }
+.screen { position: relative; height: 100%; border-radius: 34px; overflow: hidden; background: #FDFBFF; }
+.screen.shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+/* ── Screenshots under "How it works" ── */
+.shots { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; margin-top: 44px; }
+.shots figure { width: 230px; max-width: 70vw; text-align: center; }
+.shots img { width: 100%; height: auto; border-radius: 22px; border: 1px solid var(--divider); box-shadow: var(--shadow-md); }
+.shots figcaption { margin-top: 10px; font-size: 0.9rem; color: var(--text-2); }
 
 /* ── Feature cards ── */
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }

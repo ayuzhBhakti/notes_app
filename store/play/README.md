@@ -17,7 +17,7 @@ The screenshots are the real app on a phone, on the review account. After the ap
 
 ## Before you submit
 
-1. **Privacy policy and delete-data pages.** The live ones still say "Evos", notes and Google sign-in. Play compares them with the listing and the Data safety form.
+1. **Privacy policy and delete-data pages.** Rewritten for Ghar AI in `website/` (2026-12-15); upload the whole folder before you submit. Until then the live pages still say "Evos", notes and Google sign-in, and Play compares them with the listing and the Data safety form.
 2. **Building rates.** The ₹45.6 lakh in the screenshots comes from placeholder rates (`house_rates`). Set the real ones, then retake the cost screens.
 3. **Version.** `pubspec.yaml` is `1.0.9+10`, and the bundle of 2026-12-15 was built with it; use a number higher than the last one uploaded.
 4. **Payments.** The app sells a digital subscription through Cashfree, not Google Play's billing. Check that the account is enrolled for alternative billing in India, or Play can reject the app.

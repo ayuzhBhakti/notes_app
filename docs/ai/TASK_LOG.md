@@ -15,6 +15,14 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-15 — Website rewritten for Ghar AI (not uploaded)
+
+**Request:** update the website for Ghar AI.
+**Changes:** `website/`: home page (features, three steps, FAQ, two real app screenshots), privacy policy (form contents, wishes to OpenRouter and the model's provider, every processor), terms (plans are first sketches, costs estimates, 3 plans a day), delete-data, contact (phone added), refund, cancellation, shipping and 404 for what the app sells now; new icons from the Ghar AI artwork; `css/styles.css` (screenshot phone in place of the drawn notes list); `?v=20261215` on every page; `.htaccess` comment.
+**Verified:** every internal link and image exists; no "Evos" or notes wording left; home page rendered at 1280 and 375 px wide and looked at.
+**Docs updated:** 07, AGENT_CONTEXT, `store/play/README.md`, this log.
+**Follow-ups:** the owner uploads `website/` (including `.htaccess`). The cost screenshot was left out because its amount comes from placeholder rates.
+
 ## 2026-12-15 — Release bundle 1.0.9+10 (not uploaded)
 
 **Request:** the release app bundle for the Play Store.
