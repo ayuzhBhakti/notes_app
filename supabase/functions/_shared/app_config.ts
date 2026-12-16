@@ -25,7 +25,7 @@ export interface ResolvedAppConfig {
   customerEmailDomain: string;
   /** Mixpanel project token for server events (private row mixpanel_token). Empty: none sent. */
   mixpanelToken: string;
-  /** Meta Conversions API access token for the linked dataset (private row meta_capi_access_token). Empty: no server-side Meta Purchase event sent. */
+  /** Meta Conversions API access token for the linked dataset (private row meta_capi_access_token). Empty: no server-side Meta Subscribe event sent. */
   metaCapiAccessToken: string;
   /** The Meta dataset id the app is linked to in Events Manager (private row meta_capi_dataset_id). */
   metaCapiDatasetId: string;

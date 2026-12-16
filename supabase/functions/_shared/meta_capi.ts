@@ -1,21 +1,24 @@
-// Meta (Facebook) Conversions API for App Events: the server-side Purchase event for the real
-// ₹299 monthly debit, which happens while the app is closed, so the client SDK can never log it.
-// The ₹3 trial is still logged client-side, as Meta's StartTrial event (AnalyticsChannel.kt): a
-// trial is never sent here too, so it is never double-counted as Purchase revenue.
+// Meta (Facebook) Conversions API for App Events: the server-side Subscribe event, sent once per
+// user, for their first successful monthly debit (owner's decision, 2026-12-16; it was a Purchase
+// on every monthly debit before). The debit happens while the app is closed, so the client SDK can
+// never log it. Its value is what Cashfree charged, since the price is set in the backend.
+// The trial is still logged client-side, as Meta's StartTrial event (AnalyticsChannel.kt): a
+// trial is never sent here too, so it is never counted twice.
 //
 // Sending is best-effort: a failed or slow call is logged and dropped, and never fails the
 // payment work around it (same convention as _shared/mixpanel.ts).
 
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { logPayment } from "./logger.ts";
 
 const API_VERSION = "v21.0";
 const TIMEOUT_MS = 3000;
 
-export interface MetaPurchaseEventInput {
+export interface MetaSubscribeEventInput {
   accessToken: string;
   datasetId: string;
   /** Facebook SDK per-app-install GUID (profiles.meta_anon_id). No event without it: with
-   * nothing to match the install to, Meta cannot attribute the revenue to an ad. */
+   * nothing to match the install to, Meta cannot attribute the subscription to an ad. */
   anonId: string | null;
   amount: number;
   currency: string;
@@ -30,8 +33,8 @@ type FetchLike = (url: string | URL | Request, init?: RequestInit) => Promise<Re
  * True once Meta's dataset events endpoint accepted the event. Never throws: a missing access
  * token, dataset id or anon id, a network error, or a refusal all return false.
  */
-export async function sendMetaPurchaseEvent(
-  input: MetaPurchaseEventInput,
+export async function sendMetaSubscribeEvent(
+  input: MetaSubscribeEventInput,
   fetchImpl: FetchLike = fetch,
 ): Promise<boolean> {
   if (!input.accessToken || !input.datasetId || !input.anonId) return false;
@@ -41,7 +44,7 @@ export async function sendMetaPurchaseEvent(
     const body = {
       data: [
         {
-          event_name: "Purchase",
+          event_name: "Subscribe",
           event_time: input.eventTime ?? Math.floor(Date.now() / 1000),
           event_id: input.eventId,
           action_source: "app",
@@ -96,17 +99,43 @@ export async function sendMetaPurchaseEvent(
   }
 }
 
-/** Sends the Purchase event and logs the outcome. Never throws. */
-export async function trackMetaPurchase(
+/** Sends the Subscribe event and logs the outcome. Never throws. */
+export async function trackMetaSubscribe(
   fn: string,
-  input: MetaPurchaseEventInput,
+  input: MetaSubscribeEventInput,
   fetchImpl: FetchLike = fetch,
 ): Promise<void> {
   if (!input.accessToken || !input.datasetId) return;
   try {
-    const sent = await sendMetaPurchaseEvent(input, fetchImpl);
+    const sent = await sendMetaSubscribeEvent(input, fetchImpl);
     logPayment(fn, "meta_capi", { eventId: input.eventId, sent }, sent ? "info" : "warn");
   } catch (_) {
     logPayment(fn, "meta_capi", { eventId: input.eventId, sent: false }, "warn");
+  }
+}
+
+/**
+ * Whether [paymentId] is the user's first successful monthly debit, on any mandate. Read after it
+ * was recorded, so it looks for another one. Null when the read fails: the caller then sends
+ * nothing, since a second Subscribe for the same user is worse than a missing one.
+ */
+export async function isFirstMonthlyPayment(
+  client: SupabaseClient,
+  userId: string,
+  paymentId: string,
+): Promise<boolean | null> {
+  try {
+    const { data, error } = await client
+      .from("subscription_payments")
+      .select("payment_id")
+      .eq("user_id", userId)
+      .eq("plan_type", "monthly")
+      .eq("status", "success")
+      .neq("payment_id", paymentId)
+      .limit(1);
+    if (error) return null;
+    return (data ?? []).length === 0;
+  } catch (_) {
+    return null;
   }
 }

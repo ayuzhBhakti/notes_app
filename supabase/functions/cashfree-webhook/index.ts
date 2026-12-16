@@ -23,7 +23,7 @@ import {
   previousPaymentStatus,
   trackUserEvent,
 } from "../_shared/mixpanel.ts";
-import { trackMetaPurchase } from "../_shared/meta_capi.ts";
+import { isFirstMonthlyPayment, trackMetaSubscribe } from "../_shared/meta_capi.ts";
 
 const FN = "cashfree-webhook";
 
@@ -169,14 +169,19 @@ Deno.serve(async (req) => {
             via: "webhook",
           },
         });
-        // The real monthly debit only: the ₹3 trial is reported to Meta from the app itself, as
-        // StartTrial, not Purchase (AnalyticsChannel.kt), so it is never sent twice as revenue.
-        if (planType === "monthly") {
-          await trackMetaPurchase(FN, {
+        // Meta's Subscribe, once per user: their first successful monthly debit only, never a
+        // renewal. The trial is reported from the app itself, as StartTrial (AnalyticsChannel.kt).
+        // The value is what Cashfree charged (the price is set in the backend), with the
+        // configured amount when Cashfree sent none.
+        if (
+          planType === "monthly" &&
+          await isFirstMonthlyPayment(serviceClient, userId, paymentId) === true
+        ) {
+          await trackMetaSubscribe(FN, {
             accessToken: config.metaCapiAccessToken,
             datasetId: config.metaCapiDatasetId,
             anonId: profile?.meta_anon_id ?? null,
-            amount: recordedAmount,
+            amount,
             currency: "INR",
             eventId: paymentId,
           });

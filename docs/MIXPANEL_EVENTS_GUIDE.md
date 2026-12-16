@@ -158,7 +158,7 @@ The app and the backend together tell Facebook about four moments, so Meta ads c
 | Complete registration | App | A new account signed in for the first time |
 | Initiated checkout | App | "Try Now" was tapped |
 | StartTrial | App | A real (not test) ₹3 trial payment succeeded |
-| Purchase | Backend (`cashfree-webhook`) | A real ₹299 monthly debit is recorded. Needs the private rows `meta_capi_access_token` and `meta_capi_dataset_id` filled in; both are blank until someone fills them in Events Manager |
+| Subscribe | Backend (`cashfree-webhook`) | The user's first real monthly debit is recorded (once per user; renewals send nothing). Value: the amount charged, as set in the backend. Needs the private rows `meta_capi_access_token` and `meta_capi_dataset_id` filled in; both are blank until someone fills them in Events Manager |
 
 ---
 
