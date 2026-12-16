@@ -15,6 +15,36 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-16 — Plan for on-demand mandates and a weekly plan (not built)
+
+**Request:** confirm whether the plan period (monthly/weekly) is set from the backend and whether mandates are on-demand, like CashAlert; then write the plan.
+**Found:** neither. Mandates are `PERIODIC` (Cashfree debits by its dashboard plan `cashfree_plan_id`); one month per paid debit is hard-coded (`monthlyEndsAt`, `resolvePlanType`, inline plan `MONTH`).
+**Changes:** new `docs/ON_DEMAND_AND_WEEKLY_PLAN.md` (decisions D-1 to D-7, design ported from CashAlert's T-143/T-152/T-153/T-159, order of work with every switch off until tested, risks, estimate). No code.
+**Docs:** `docs/README.md` index, `AGENT_CONTEXT.md` current state, this entry.
+
+## 2026-12-16 — Final QA for release 1.0.10+11 (not uploaded)
+
+**Request:** a full QA review before uploading to Play, with nothing changing in production.
+**Checked:** `flutter analyze` clean; 326 Flutter, 168 Deno and 20 admin-preview tests pass; `deno check` clean on all 8 functions. Production: `supabase migration list` shows all 15 local migrations applied; every live function downloaded one by one and diffed with the repository: only comment lines differ (older `meta-install-referrer`, `sms-hook`, `admin-source-config` deployments use an older `app_config.ts` they do not need changed), so the release needs no deploy, push or setting change. Live settings read (secrets masked): `phone_login_enabled` true, `cashfree_environment` production, trial 3 / recurring 299, `house_daily_limit` 3, OpenRouter key set, `update_min_version_code` 0. Production busy and working on 2026-12-16: 465 own-login sessions, 12 successful trials, 23 plots. Paywall screenshot on the test phone with live settings: correct (AutoPay sentence, ₹3 then ₹299, four features, old UPI bar). Version moved to `1.0.10+11` (valid whether or not 1.0.9+10 was uploaded). Bundle built: upload key `C3:40:52…`, versionCode 11, targetSdk 36, new Firebase app id inside and old one not, no RECORD_AUDIO; sha256 `a0e49424f9df0e80e7ed3e3468b680c523bf404ceb9e73fa171e99ab044c2f56`.
+**Found:** the live website's privacy policy lacks the Google Analytics for Firebase lines (upload `website/privacy-policy.html`). Owner's live choices unchanged: `house_rates` still the migration's placeholder rates; `plan_name` still `Evos Premium Monthly`. Known small bugs unchanged (sign-in number row at 320 dp and text size 2, "1 plans left", offline shown as a server error).
+**Docs:** `AGENT_CONTEXT.md`, `store/play/README.md`, this entry.
+
+## 2026-12-16 — Google Analytics for Firebase in the app (not released, seen on the test phone)
+
+**Request:** send the app's events to Firebase too, in project `notes-f36b3`; the trial as a start-trial event, not a purchase, like Meta.
+**Changes:** `firebase_analytics` 12.6.0 pinned with the other FlutterFire packages (same release, iOS SDK 12.19.0). New `lib/services/firebase_events.dart` (Firebase names and limits). `analytics.dart`: every `_track` also sends `firebaseEvent`; `sign_up`/`login`, `begin_checkout`, `start_trial` (real trials only); `firebaseUser` set on a verified code, cleared on sign-out; `MethodChannelAnalyticsClient` sends `firebase*` methods to the plugin, skipped before `Firebase.initializeApp`. New `android/app/src/main/res/values/firebase_config.xml` (google_app_id etc., read by Analytics at process start) with `test/firebase_config_test.dart` keeping it equal to `DefaultFirebaseOptions.android`. Test `Recorder` gained `firebaseEvents`, `firebaseParameters`, `firebaseUserIds`; `otherMethods` leaves Firebase out.
+**Why:** the Firebase Android SDK records nothing, not even `first_open`, without `google_app_id` in the resources; the google-services plugin stays out (rule 9).
+**Verified:** `flutter analyze` clean, 326 tests pass (13 new). The owner registered `com.spacewire.evos` in `notes-f36b3` (`1:686456708333:android:d9dbcdaaba8921efe700e4`, set in `firebase_options.dart` and `firebase_config.xml`); Google's measurement config answers 200 for it (analytics linked). Release APK installed over 1.0.8 on the test phone with `debug.firebase.analytics.app` set: logcat shows measurement enabled for that app id, `first_open`, `session_start`, `screen_view`, `paywall_viewed`, `ga_campaign` (google-play / organic), upload HTTP 204. Not yet seen: `sign_up`/`login`, `begin_checkout`, `start_trial` on a device. **Open:** no server-side Firebase event (monthly debit).
+**Docs:** `10-analytics.md` (new Firebase section), `AGENT_CONTEXT.md` (rules 8, 9, test count, file table, current state), `website/privacy-policy.html` (Google Analytics for Firebase; not uploaded).
+
+## 2026-12-16 — Meta server event: Subscribe on the first monthly debit (deployed, v9)
+
+**Request:** replace the server-side Meta `Purchase` with `Subscribe`, sent only when the first subscription payment is done; the amount is whatever the backend charges.
+**Changes:** `_shared/meta_capi.ts`: event name `Subscribe`, functions renamed `sendMetaSubscribeEvent`/`trackMetaSubscribe`, new `isFirstMonthlyPayment` (any other successful monthly row for the user, on any mandate; a failed read returns null and sends nothing). `cashfree-webhook`: sends it only for the user's first monthly debit, with the amount Cashfree charged (configured recurring amount as fallback) instead of the fixed config amount. Comments in `analytics.dart`, `attribution_service.dart`, `AnalyticsChannel.kt`, `app_config.ts`. App-side Meta events unchanged (`StartTrial` for the trial).
+**Why:** owner's decision. "First subscription payment" read as the first monthly debit, since the trial already goes to Meta as `StartTrial`.
+**Verified:** `deno test` `_shared/` 168 pass (3 new), `deno check` on `cashfree-webhook` clean, `flutter analyze` clean. **Deployed 2026-12-16 on the owner's go-ahead: `cashfree-webhook` v9** (verify_jwt false). Before deploying, the live v8 was downloaded and diffed: the only differences were this change and the phone-login lines in `app_config.ts` (already live in the payment functions); `subscription_payments` columns checked (7 successful monthly debits by 6 users so far, so their renewals send nothing). After: GET 405, unsigned POST 401. Not yet seen: a real first monthly debit sending `Subscribe`.
+**Docs:** `10-analytics.md`, `09-deep-link-onboarding.md`, `MIXPANEL_EVENTS_GUIDE.md`, `AGENT_CONTEXT.md` (rule 20, file table, Deno count).
+
 ## 2026-12-15 — Website rewritten for Ghar AI (not uploaded)
 
 **Request:** update the website for Ghar AI.

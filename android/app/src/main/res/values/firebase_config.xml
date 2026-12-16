@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Android app's Firebase settings, as the google-services Gradle plugin would
+  write them (that plugin is not used here on purpose). Google Analytics for
+  Firebase reads google_app_id when the app process starts; without it, it logs
+  "Missing google_app_id. Firebase Analytics disabled" and records nothing, not
+  even first_open or session_start.
+
+  These are public values, the same as DefaultFirebaseOptions.android in
+  lib/firebase_options.dart. Change both together: firebase_core refuses to start
+  when the two disagree, and test/firebase_config_test.dart fails first.
+-->
+<resources>
+    <string name="google_app_id" translatable="false">1:686456708333:android:d9dbcdaaba8921efe700e4</string>
+    <string name="google_api_key" translatable="false">AIzaSyArL0uKYHAllb8KY5Vs4NlurKvGPMKxMcs</string>
+    <string name="gcm_defaultSenderId" translatable="false">686456708333</string>
+    <string name="project_id" translatable="false">notes-f36b3</string>
+    <string name="google_storage_bucket" translatable="false">notes-f36b3.firebasestorage.app</string>
+</resources>

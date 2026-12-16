@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:firebase_analytics/firebase_analytics.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugPrint, defaultTargetPlatform, kDebugMode, kIsWeb;
 import 'package:flutter/services.dart';
 
 import '../models/attribution.dart';
+import 'firebase_events.dart';
 
 /// Carries analytics calls to the native SDKs. The seam tests replace to see
 /// what would have been sent.
@@ -15,11 +18,15 @@ abstract class AnalyticsClient {
 
 /// Mixpanel and the Facebook (Meta) SDK, reached over a method channel handled
 /// in `android/.../analytics/AnalyticsChannel.kt`, rather than through two
-/// plugins. Android only: on iOS every call is dropped.
+/// plugins; and Google Analytics for Firebase, through its FlutterFire plugin
+/// (the `firebase*` methods). Android only: on iOS every call is dropped.
 ///
-/// The keys are in `android/app/src/main/res/values/analytics_keys.xml`.
-/// While a key is still its placeholder, that SDK is never started and its
-/// calls are answered "not sent".
+/// The Mixpanel and Meta keys are in
+/// `android/app/src/main/res/values/analytics_keys.xml`. While a key is still
+/// its placeholder, that SDK is never started and its calls are answered "not
+/// sent". Firebase's settings are `lib/firebase_options.dart` and
+/// `res/values/firebase_config.xml`; an event before `Firebase.initializeApp`
+/// (only `App Opened`) is not sent to Firebase.
 class MethodChannelAnalyticsClient implements AnalyticsClient {
   const MethodChannelAnalyticsClient();
 
@@ -33,7 +40,33 @@ class MethodChannelAnalyticsClient implements AnalyticsClient {
     Map<String, Object?> arguments = const <String, Object?>{},
   ]) {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
-    unawaited(_send(method, arguments));
+    unawaited(
+      method.startsWith(kFirebaseMethodPrefix)
+          ? _sendFirebase(method, arguments)
+          : _send(method, arguments),
+    );
+  }
+
+  Future<void> _sendFirebase(
+    String method,
+    Map<String, Object?> arguments,
+  ) async {
+    try {
+      if (Firebase.apps.isEmpty) return;
+      final FirebaseAnalytics firebase = FirebaseAnalytics.instance;
+      switch (method) {
+        case kFirebaseEvent:
+          await firebase.logEvent(
+            name: arguments['name']! as String,
+            parameters: arguments['parameters'] as Map<String, Object>?,
+          );
+        case kFirebaseUser:
+          await firebase.setUserId(id: arguments['id'] as String?);
+      }
+      if (kDebugMode) debugPrint('[analytics] $method $arguments');
+    } catch (_) {
+      // Analytics must never break the app.
+    }
   }
 
   Future<void> _send(String method, Map<String, Object?> arguments) async {
@@ -56,8 +89,16 @@ class MethodChannelAnalyticsClient implements AnalyticsClient {
 /// in one file. Described for people in docs/10-analytics.md; change both
 /// together.
 ///
-/// Mixpanel event names are Title Case and property names snake_case. No
-/// event carries note content, a phone number or a sign-in code.
+/// Mixpanel event names are Title Case and property names snake_case. Every
+/// Mixpanel event also goes to Firebase, renamed by [firebaseEventName]
+/// (`House Plan Made` → `house_plan_made`), and a few add one of Google's
+/// recommended events (`sign_up`, `login`, `begin_checkout`) or `start_trial`.
+/// No event carries note content, a phone number or a sign-in code.
+/// Channel methods that go to Firebase, not to the native channel.
+const String kFirebaseMethodPrefix = 'firebase';
+const String kFirebaseEvent = 'firebaseEvent';
+const String kFirebaseUser = 'firebaseUser';
+
 class Analytics {
   const Analytics(this._client);
 
@@ -134,6 +175,7 @@ class Analytics {
   void signedOut() {
     _track('Signed Out');
     _client.send('reset');
+    _client.send(kFirebaseUser, <String, Object?>{'id': null});
   }
 
   // ---- Notes ----
@@ -174,9 +216,13 @@ class Analytics {
   /// number itself is never sent.
   void otpVerified({required String userId, required bool newUser}) {
     _client.send('identify', <String, Object?>{'id': userId});
+    _client.send(kFirebaseUser, <String, Object?>{'id': userId});
     _track('OTP Verified', <String, Object>{'new_user': newUser});
     // Meta counts registrations, not logins.
     if (newUser) _metaCompleteRegistration('phone');
+    _firebase(newUser ? 'sign_up' : 'login', <String, Object>{
+      'method': 'phone',
+    });
   }
 
   void otpVerifyFailed(String reason) =>
@@ -225,13 +271,20 @@ class Analytics {
       'amount': amount,
       'currency': currency,
     });
+    _firebase('begin_checkout', <String, Object>{
+      'currency': currency,
+      'value': amount,
+      'plan_id': planId,
+    });
   }
 
   /// [amount] is what was authorised today, the trial price. [simulated] is
   /// on the Mixpanel event so test-mode purchases can be filtered out. Meta
   /// is told about a real trial only, as its `StartTrial` event, which
   /// carries revenue that ad delivery is optimised on: a simulated payment is
-  /// not revenue. The later real monthly debit is a separate Meta Purchase
+  /// not revenue. Firebase is told the same way, as `start_trial` (owner's
+  /// decision, 2026-12-16: never `purchase`, so Firebase's revenue holds no
+  /// trial). The later real monthly debit is a separate Meta Subscribe
   /// event, sent by the backend while the app is closed (see
   /// `supabase/functions/_shared/meta_capi.ts`), so it is never sent from here.
   void subscriptionSucceeded({
@@ -251,6 +304,11 @@ class Analytics {
       'plan_id': planId,
       'amount': amount,
       'currency': currency,
+    });
+    _firebase('start_trial', <String, Object>{
+      'currency': currency,
+      'value': amount,
+      'plan_id': planId,
     });
   }
 
@@ -305,10 +363,19 @@ class Analytics {
   void _track(
     String event, [
     Map<String, Object> properties = const <String, Object>{},
-  ]) => _client.send('track', <String, Object?>{
-    'event': event,
-    'properties': properties,
-  });
+  ]) {
+    _client.send('track', <String, Object?>{
+      'event': event,
+      'properties': properties,
+    });
+    _firebase(firebaseEventName(event), properties);
+  }
+
+  void _firebase(String name, Map<String, Object> parameters) =>
+      _client.send(kFirebaseEvent, <String, Object?>{
+        'name': name,
+        'parameters': firebaseParams(parameters),
+      });
 
   void _metaCompleteRegistration(String method) => _client.send(
     'metaCompleteRegistration',
@@ -317,7 +384,7 @@ class Analytics {
 }
 
 /// Reads the Facebook SDK's per-app-install GUID, Meta's `anon_id`, so the
-/// backend can match a later server-side Purchase event (the real monthly
+/// backend can match a later server-side Subscribe event (the real monthly
 /// debit, sent while the app is closed) to the ad that drove the install.
 /// Null off Android, before the Facebook SDK has a key, or when nothing
 /// answers the channel (every widget test).

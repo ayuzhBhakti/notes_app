@@ -1,6 +1,6 @@
 # Analytics
 
-The app reports to two services: **Mixpanel** (every product event) and the **Facebook (Meta) SDK** (installs, app opens and the few events ads are measured on). Since 2026-10-31 the **backend also sends Mixpanel events** for what only the server sees (monthly debits, failed debits, cancellations). This document lists every event, what triggers it and what it carries. Written from the code as of 2026-10-31. If you add, rename or remove an event, update this file in the same change. How to follow a user from an ad to a payment is in [DEEPLINK_GUIDE.md](DEEPLINK_GUIDE.md).
+The app reports to three services: **Mixpanel** (every product event), the **Facebook (Meta) SDK** (installs, app opens and the few events ads are measured on) and, since 2026-12-16, **Google Analytics for Firebase** (every Mixpanel event under a Firebase name, Firebase's own automatic events, and a few of Google's recommended events; see [Firebase events](#firebase-google-analytics-events)). Since 2026-10-31 the **backend also sends Mixpanel events** for what only the server sees (monthly debits, failed debits, cancellations). This document lists every event, what triggers it and what it carries. Written from the code as of 2026-10-31. If you add, rename or remove an event, update this file in the same change. How to follow a user from an ad to a payment is in [DEEPLINK_GUIDE.md](DEEPLINK_GUIDE.md).
 
 **Both services are configured** (keys added 2026-10-21): Mixpanel project token and the Facebook app "evos" (`2015134735846694`). Debug and release builds report to the same project and app. See [Configuration](#configuration).
 
@@ -167,7 +167,7 @@ Sent by the edge functions in [supabase/functions/](../supabase/functions/) thro
 
 | Event | When it fires | Properties |
 |-------|---------------|------------|
-| `Payment Succeeded` | A payment is recorded for the first time in `subscription_payments`: by `cashfree-webhook`, or by `verify-cashfree-subscription` when the app asked first. A repeated webhook sends nothing (and `$insert_id` is the payment id, so Mixpanel drops a duplicate too). When it is the real monthly debit (`plan_type` `monthly`), `cashfree-webhook` also sends Meta a server-side Purchase event (see "Facebook (Meta) events" below) | `payment_type`: `trial` (the ₹3 authorisation), `auto_renewal` (a monthly debit), `retry` (a debit after a failed one on the same mandate). There is no `manual` in Evos. `plan_type`: `trial` or `monthly`. `amount`, `currency` (`INR`), `via`: `webhook` or `verify` |
+| `Payment Succeeded` | A payment is recorded for the first time in `subscription_payments`: by `cashfree-webhook`, or by `verify-cashfree-subscription` when the app asked first. A repeated webhook sends nothing (and `$insert_id` is the payment id, so Mixpanel drops a duplicate too). When it is the user's first real monthly debit (`plan_type` `monthly`), `cashfree-webhook` also sends Meta a server-side Subscribe event (see "Facebook (Meta) events" below) | `payment_type`: `trial` (the ₹3 authorisation), `auto_renewal` (a monthly debit), `retry` (a debit after a failed one on the same mandate). There is no `manual` in Evos. `plan_type`: `trial` or `monthly`. `amount`, `currency` (`INR`), `via`: `webhook` or `verify` |
 | `Payment Failed` | `cashfree-webhook` records a failed debit | `payment_type` (`auto_renewal` or `retry`), `plan_type`, `amount`, `currency`, `via` |
 | `Subscription Cancelled` | Cashfree reports the mandate cancelled or paused (the mandate on the profile only) | `cashfree_status` |
 | `Subscription Expired` | Cashfree reports the mandate expired or completed | `cashfree_status` |
@@ -188,7 +188,7 @@ A person identified by phone sign-in has a profile with these properties only: n
 
 ## Facebook (Meta) events
 
-The ₹3 trial and the ₹299 monthly debit are two separate Meta events, sent from two different places, so a trial is never double-counted as Purchase revenue: the app logs the trial client-side the moment it is authorised, and the backend logs the real monthly debit server-side, since the app is closed when it happens.
+The trial and the first monthly debit are two separate Meta events, sent from two different places, so a trial is never counted twice: the app logs the trial client-side the moment it is authorised, and the backend logs the user's first real monthly debit server-side, since the app is closed when it happens. Renewals send nothing to Meta (owner's decision, 2026-12-16, live in `cashfree-webhook` v9; before that every monthly debit was a `Purchase`).
 
 | Event | Sent by | When it fires | Parameters |
 |-------|---------|----------------|------------|
@@ -196,11 +196,28 @@ The ₹3 trial and the ₹299 monthly debit are two separate Meta events, sent f
 | `fb_mobile_complete_registration` | App (`AnalyticsChannel.kt`) | A verified phone code that created the account | `fb_registration_method`: `phone` |
 | `fb_mobile_initiated_checkout` | App | "Try Now" is tapped with a UPI app chosen | `fb_content_id` (the plan), `fb_currency`, and the price as the value |
 | `StartTrial` | App, method channel call `metaStartTrial` | A **real** ₹3 trial authorisation succeeds | `fb_content_id`, `fb_currency`, the trial price as `_valueToSum` |
-| `Purchase` | Backend, `cashfree-webhook` via `_shared/meta_capi.ts` (Conversions API for App Events, dataset endpoint) | A real monthly debit (`plan_type` `monthly`) is recorded for the first time | `currency` (`INR`), `value` (the recurring amount), `user_data.anon_id` (see below), `event_id` the Cashfree payment id (de-dupes a repeated webhook) |
+| `Subscribe` | Backend, `cashfree-webhook` via `_shared/meta_capi.ts` (Conversions API for App Events, dataset endpoint) | The user's **first** successful monthly debit (`plan_type` `monthly`) is recorded: once per user, on any mandate (`isFirstMonthlyPayment`); a renewal or a failed read sends nothing | `currency` (`INR`), `value` (the amount Cashfree charged, so whatever price the backend set; the configured recurring amount if Cashfree sent none), `user_data.anon_id` (see below), `event_id` the Cashfree payment id (de-dupes a repeated webhook) |
 
 **A simulated payment sends nothing to Facebook.** Both events carry revenue that ad delivery is optimised on, and a simulated payment is not revenue: `subscriptionSucceeded(simulated: true)` skips `metaStartTrial`, and the webhook only ever sees a real Cashfree payment.
 
-**Matching the server-side Purchase event to the install.** Meta needs an identifier to attribute the ₹299 debit back to the ad, since the request comes from the backend, not the device. The app sends the Facebook SDK's own per-app-install GUID (`AppEventsLogger.getAnonymousAppDeviceGUID`, method channel call `metaAnonId`) to `profiles.meta_anon_id` once per sign-in (`AttributionService.syncToServer(newSignIn: true)`, RPC `save_meta_anon_id`); `cashfree-webhook` reads it back as `user_data.anon_id`. No device advertising id is collected, so there is no new permission or consent prompt. Needs two private `app_config` rows to actually send: `meta_capi_access_token` and `meta_capi_dataset_id` (see [09-deep-link-onboarding.md](09-deep-link-onboarding.md#settings-the-app_config-table)); blank (the default after migration `20261102120000`) means `trackMetaPurchase` is a no-op.
+**Matching the server-side Subscribe event to the install.** Meta needs an identifier to attribute the first debit back to the ad, since the request comes from the backend, not the device. The app sends the Facebook SDK's own per-app-install GUID (`AppEventsLogger.getAnonymousAppDeviceGUID`, method channel call `metaAnonId`) to `profiles.meta_anon_id` once per sign-in (`AttributionService.syncToServer(newSignIn: true)`, RPC `save_meta_anon_id`); `cashfree-webhook` reads it back as `user_data.anon_id`. No device advertising id is collected, so there is no new permission or consent prompt. Needs two private `app_config` rows to actually send: `meta_capi_access_token` and `meta_capi_dataset_id` (see [09-deep-link-onboarding.md](09-deep-link-onboarding.md#settings-the-app_config-table)); blank (the default after migration `20261102120000`) means `trackMetaSubscribe` is a no-op.
+
+## Firebase (Google Analytics) events
+
+Added 2026-12-16 (owner's decision), in project `notes-f36b3`, Android app `com.spacewire.evos` (`1:686456708333:android:d9dbcdaaba8921efe700e4`). Seen on the test phone the same day: automatic events and `paywall_viewed` uploaded (HTTP 204). To watch a phone live in DebugView: `adb shell setprop debug.firebase.analytics.app com.spacewire.evos` (`.none.` to stop). Through the FlutterFire plugin `firebase_analytics` 12.6.0 (pinned with the other FlutterFire packages), called from `MethodChannelAnalyticsClient` for the channel methods `firebaseEvent` and `firebaseUser`; `Analytics` builds them, so tests see them through `Recorder` (`firebaseEvents`, `firebaseParameters`, `firebaseUserIds`). Android only, like the rest.
+
+- **Automatic (the SDK's own):** `first_open`, `session_start`, `user_engagement`, `screen_view`, `app_remove`, `app_update`, `os_update`, `app_clear_data`. They need `google_app_id` in the Android resources at process start ([firebase_config.xml](../android/app/src/main/res/values/firebase_config.xml), same values as `DefaultFirebaseOptions.android`; `test/firebase_config_test.dart` keeps the two equal).
+- **Every Mixpanel event**, renamed by `firebaseEventName` ([firebase_events.dart](../lib/services/firebase_events.dart)): Title Case to snake_case (`House Plan Made` → `house_plan_made`), a name Firebase logs itself gets `_x`, reserved prefixes get `x_`, at most 40 characters. Properties through `firebaseParams`: bools as `"true"`/`"false"`, text cut to 100 characters, nulls dropped, at most 25. `App Opened` fires before `Firebase.initializeApp`, so it is not in Firebase (`session_start` covers it).
+- **Added events:**
+
+| Event | When | Parameters |
+|-------|------|------------|
+| `sign_up` / `login` | A verified code: a new account / an existing one | `method`: `phone` |
+| `begin_checkout` | Try Now tapped with a UPI app | `currency`, `value` (the trial price), `plan_id` |
+| `start_trial` | A **real** trial authorisation (never a simulated one) | `currency`, `value` (the trial price), `plan_id` |
+
+- **The trial is never `purchase`** (owner's decision, 2026-12-16, same as Meta's `StartTrial`), so Firebase's revenue holds no trial. Nothing server-side is sent to Firebase yet: the monthly debit is not in Firebase.
+- **User id:** the server's account id (`setUserId`) on a verified code, cleared on sign-out. Never the phone number. The review account is not identified.
 
 ## The funnels
 

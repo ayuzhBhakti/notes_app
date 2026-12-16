@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.9+10
+version: 1.0.10+11
 
 environment:
   sdk: ^3.13.2
@@ -35,15 +35,17 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
 
-  # All three FlutterFire packages are pinned EXACTLY and must be bumped
-  # together. Each ships an iOS Package.swift with
-  # `.package(firebase-ios-sdk, exact: firebaseSdkVersion)`, and those three
-  # constants must be identical or SwiftPM cannot resolve. Today all are 12.19.0.
+  # All four FlutterFire packages are pinned EXACTLY and must be bumped
+  # together (one FlutterFire release, 2026-09-14). Each ships an iOS
+  # Package.swift with `.package(firebase-ios-sdk, exact: firebaseSdkVersion)`,
+  # and those four constants must be identical or SwiftPM cannot resolve.
+  # Today all are 12.19.0.
   # (firebase_core 4.14.0 pins 12.18.0; a future firebase_auth 6.8.0 could pin
   # 12.20.0 — either way a caret range can deadlock the iOS build.)
   firebase_core: 4.15.0
   firebase_auth: 6.7.0
   cloud_firestore: 6.10.0
+  firebase_analytics: 12.6.0
 
   flutter_riverpod: ^3.4.3
   # Holds the deep-link onboarding state (stage, form details, plan). It has to

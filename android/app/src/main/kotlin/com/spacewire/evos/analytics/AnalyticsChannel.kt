@@ -88,9 +88,9 @@ class AnalyticsChannel private constructor(private val application: Application)
                 planParams(call),
             )
         }
-        // The ₹3 trial authorisation. Meta's dedicated trial-start event, not Purchase: that is
-        // reserved for the real ₹299 monthly debit, sent server-side once it is actually charged
-        // (see supabase/functions/_shared/meta_capi.ts), so a trial is never double-counted as revenue.
+        // The ₹3 trial authorisation. Meta's dedicated trial-start event, not Subscribe: that is
+        // reserved for the user's first real monthly debit, sent server-side once it is actually
+        // charged (see supabase/functions/_shared/meta_capi.ts), so a trial is never counted twice.
         "metaStartTrial" -> meta {
             logEvent(
                 AppEventsConstants.EVENT_NAME_START_TRIAL,

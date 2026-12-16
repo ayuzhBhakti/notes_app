@@ -132,7 +132,7 @@ class AttributionService {
   }
 
   /// Sends the Facebook SDK's per-app-install GUID once per sign-in, so the
-  /// backend can match a later server-side Meta Purchase event (the real
+  /// backend can match a later server-side Meta Subscribe event (the real
   /// monthly debit) to the ad that drove the install. Never throws.
   Future<void> _syncMetaAnonId() async {
     final String? anonId = await fetchMetaAnonId();

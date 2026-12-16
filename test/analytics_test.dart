@@ -116,10 +116,104 @@ void main() {
       );
 
       expect(recorder.otherMethods, <String>['metaStartTrial']);
-      expect(recorder.calls.last.$2, <String, Object?>{
+      expect(
+          recorder.calls
+              .firstWhere(((String, Map<String, Object?>) c) =>
+                  c.$1 == 'metaStartTrial')
+              .$2,
+          <String, Object?>{
         'plan_id': 'yearly',
         'amount': 1499.0,
         'currency': 'INR',
+      });
+    });
+
+    test('a real trial goes to Firebase as start_trial, never purchase', () {
+      final Recorder recorder = Recorder();
+      Analytics(recorder).subscriptionSucceeded(
+        planId: 'monthly',
+        amount: 3,
+        currency: 'INR',
+        simulated: false,
+      );
+
+      expect(recorder.firebaseEvents, <String>[
+        'subscription_succeeded',
+        'start_trial',
+      ]);
+      expect(recorder.firebaseParameters('start_trial'), <String, Object?>{
+        'currency': 'INR',
+        'value': 3.0,
+        'plan_id': 'monthly',
+      });
+      expect(recorder.firebaseEvents, isNot(contains('purchase')));
+    });
+
+    test('a simulated trial is no start_trial in Firebase', () {
+      final Recorder recorder = Recorder();
+      Analytics(recorder).subscriptionSucceeded(
+        planId: 'monthly',
+        amount: 3,
+        currency: 'INR',
+        simulated: true,
+      );
+      expect(recorder.firebaseEvents, <String>['subscription_succeeded']);
+      expect(
+        recorder.firebaseParameters('subscription_succeeded')['simulated'],
+        'true',
+      );
+    });
+
+    test('checkout is begin_checkout in Firebase, with the price', () {
+      final Recorder recorder = Recorder();
+      Analytics(recorder).checkoutStarted(
+        planId: 'monthly',
+        amount: 3,
+        currency: 'INR',
+        upiApp: 'PhonePe',
+      );
+      expect(recorder.firebaseEvents, <String>[
+        'checkout_started',
+        'begin_checkout',
+      ]);
+      expect(recorder.firebaseParameters('begin_checkout'), <String, Object?>{
+        'currency': 'INR',
+        'value': 3.0,
+        'plan_id': 'monthly',
+      });
+    });
+
+    test('a verified code sets the Firebase user id, and is sign_up for a new '
+        'account, login otherwise', () {
+      final Recorder first = Recorder();
+      Analytics(first).otpVerified(userId: 'user-2', newUser: true);
+      expect(first.firebaseUserIds, <String?>['user-2']);
+      expect(first.firebaseEvents, <String>['otp_verified', 'sign_up']);
+      expect(first.firebaseParameters('sign_up'), <String, Object?>{
+        'method': 'phone',
+      });
+
+      final Recorder returning = Recorder();
+      Analytics(returning).otpVerified(userId: 'user-1', newUser: false);
+      expect(returning.firebaseEvents, <String>['otp_verified', 'login']);
+    });
+
+    test('every Mixpanel event has its Firebase copy', () {
+      final Recorder recorder = Recorder();
+      final Analytics analytics = Analytics(recorder)
+        ..paywallViewed()
+        ..houseMade('naksha', <String, Object>{'rooms': 6, 'ai': true})
+        ..appUpdateAnswered('forced', false);
+      expect(analytics, isNotNull);
+      expect(recorder.firebaseEvents, <String>[
+        'paywall_viewed',
+        'house_plan_made',
+        'app_update_answered',
+      ]);
+      expect(recorder.firebaseParameters('house_plan_made'), <String, Object?>{
+        'kind': 'naksha',
+        'rooms': 6,
+        'ai': 'true',
       });
     });
 
@@ -150,8 +244,9 @@ void main() {
       Analytics(recorder).signedOut();
       expect(
         recorder.calls.map(((String, Map<String, Object?>) c) => c.$1),
-        <String>['track', 'reset'],
+        <String>['track', kFirebaseEvent, 'reset', kFirebaseUser],
       );
+      expect(recorder.firebaseUserIds, <String?>[null]);
     });
 
     test('an install is reported with its attribution', () {
@@ -328,7 +423,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(h.recorder.events.last, 'OTP Requested');
-      expect(h.recorder.calls.last.$2['properties'], <String, Object?>{
+      expect(
+          h.recorder.calls
+              .lastWhere(((String, Map<String, Object?>) c) => c.$1 == 'track')
+              .$2['properties'],
+          <String, Object?>{
         'resend': true,
         'country': 'IN',
       });

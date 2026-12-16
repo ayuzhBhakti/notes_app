@@ -50,10 +50,33 @@ class Recorder implements AnalyticsClient {
     return call.$2['properties']! as Map<String, Object?>;
   }
 
-  /// Every channel method other than a Mixpanel event, in the order sent.
+  /// Every channel method other than a Mixpanel event or a Firebase call, in
+  /// the order sent.
   List<String> get otherMethods => <String>[
         for (final (String method, Map<String, Object?> _) in calls)
-          if (method != 'track') method,
+          if (method != 'track' && !method.startsWith(kFirebaseMethodPrefix))
+            method,
+      ];
+
+  /// Firebase event names, in the order sent.
+  List<String> get firebaseEvents => <String>[
+        for (final (String method, Map<String, Object?> arguments) in calls)
+          if (method == kFirebaseEvent) arguments['name']! as String,
+      ];
+
+  /// The parameters of the first Firebase event called [name].
+  Map<String, Object?> firebaseParameters(String name) {
+    final (String, Map<String, Object?>) call = calls.firstWhere(
+      ((String, Map<String, Object?>) c) =>
+          c.$1 == kFirebaseEvent && c.$2['name'] == name,
+    );
+    return call.$2['parameters']! as Map<String, Object?>;
+  }
+
+  /// The user ids given to Firebase, in order (null: signed out).
+  List<String?> get firebaseUserIds => <String?>[
+        for (final (String method, Map<String, Object?> arguments) in calls)
+          if (method == kFirebaseUser) arguments['id'] as String?,
       ];
 }
 

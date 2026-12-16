@@ -60,7 +60,7 @@
             <li><strong>Your plots and plans</strong>: what you enter in the form (the site's pincode, the plot's width and depth, the floors, the build quality and what you are building), anything you write about the house you want or the changes you ask for, and the plans and cost estimates made from them. They are saved to your account so you can see them in History.</li>
             <li><strong>Subscription and payment records</strong>: your subscription's status, the amounts charged, payment dates and payment references. We never see your UPI PIN or bank account details.</li>
             <li><strong>Usage and device information</strong>: which screens you open and which actions you take in the app (for example that a plan was made or shared, but not what is in it), your app version, device model and operating system, an account ID, and where the app was installed from (for example a Google Play listing, or the ad campaign and ad that led to the install, including Google's ad click ID). We keep where you came from with your account, so we can see which ads lead to subscriptions.</li>
-            <li><strong>Advertising and app IDs</strong>: on Android, the Facebook (Meta) SDK reads your device's advertising ID and makes its own ID for this install, to measure which ads lead to installs and payments.</li>
+            <li><strong>Advertising and app IDs</strong>: on Android, the Facebook (Meta) SDK reads your device's advertising ID and makes its own ID for this install, to measure which ads lead to installs and payments. Google Analytics for Firebase makes its own ID for this install, and can read the advertising ID, to measure app use and which ads lead to installs and subscriptions.</li>
           </ul>
 
           <h2>What we never collect</h2>
@@ -89,6 +89,7 @@
             <li><strong>Cashfree Payments</strong>: processing subscription payments by UPI AutoPay. Your mobile number is shared with Cashfree to set up the payment.</li>
             <li><strong>OpenRouter</strong>, and the AI model provider it sends the request to (currently Google): reading what you write about your house, as described above.</li>
             <li><strong>Mixpanel</strong>: app usage analytics.</li>
+            <li><strong>Google Analytics for Firebase</strong> (Google): app usage analytics: app opens, the screens and actions above, trial starts, and installs and app removals.</li>
             <li><strong>Meta (Facebook SDK and Conversions API)</strong>: app installs, app opens, trials and monthly payments, for advertising measurement.</li>
             <li><strong>Google Play</strong>: tells the app where it was installed from, and delivers app updates.</li>
           </ul>

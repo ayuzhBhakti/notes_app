@@ -18,6 +18,7 @@ Start here. Every document in this folder describes the code as it actually is, 
 | 10 | [Analytics](10-analytics.md) | Every Mixpanel and Facebook event, what triggers it, and where the keys go |
 | — | [Ad attribution guide](DEEPLINK_GUIDE.md) | For the team: making campaign links, which ad each user came from, Mixpanel funnels by ad, the after-release check |
 | — | [Admin panel guide](ADMIN_PANEL_GUIDE.md) | For admins, in plain words: unlocking the panel, adding a source, what each field changes, the rules, install links |
+| — | [On-demand and weekly plan](ON_DEMAND_AND_WEEKLY_PLAN.md) | The plan (not built) for on-demand mandates and a monthly/weekly period set from the backend, ported from CashAlert |
 | — | [Mixpanel events guide](MIXPANEL_EVENTS_GUIDE.md) | For the team, in plain words: every app and server event, the ad fields on each, ready-made reports |
 
 The Play Store listing (text, images, Play Console answers) is in [store/play/](../store/play/README.md).
