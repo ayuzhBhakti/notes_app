@@ -27,6 +27,142 @@ int? _int(Object? value) => value is num ? value.round() : null;
 
 double? _double(Object? value) => value is num ? value.toDouble() : null;
 
+/// The user's wishes for a plan, as choices (`validateChoices` in the
+/// server's `house_v2_choices.ts`). A null field is left to the server's
+/// default for the plot. Plans are made by code from these: no AI.
+class PlanChoices {
+  const PlanChoices([this._values = const <String, Object>{}]);
+
+  final Map<String, Object> _values;
+
+  static const int minBedrooms = 1;
+  static const int maxBedrooms = 5;
+  static const List<String> toiletOptions = <String>[
+    'common',
+    'one_attached',
+    'all_attached',
+  ];
+  static const List<String> parkingOptions = <String>[
+    'none',
+    'bike',
+    'car1',
+    'car2',
+  ];
+  static const List<String> facings = <String>['N', 'E', 'S', 'W'];
+  static const List<String> flags = <String>[
+    'pooja',
+    'balcony',
+    'study',
+    'shop',
+    'vastu',
+  ];
+
+  int? get bedrooms => _values['bedrooms'] as int?;
+  String? get toilets => _values['toilets'] as String?;
+  String? get parking => _values['parking'] as String?;
+  String? get facing => _values['facing'] as String?;
+  bool? flag(String name) => _values[name] as bool?;
+
+  /// These choices with [key] set to [value], or back to the default when
+  /// [value] is null.
+  PlanChoices withValue(String key, Object? value) {
+    final Map<String, Object> next = Map<String, Object>.of(_values);
+    if (value == null) {
+      next.remove(key);
+    } else {
+      next[key] = value;
+    }
+    return PlanChoices(Map<String, Object>.unmodifiable(next));
+  }
+
+  bool get isEmpty => _values.isEmpty;
+
+  Map<String, Object?> toJson() => Map<String, Object?>.of(_values);
+
+  /// Only values the server accepts are kept; anything else is the default.
+  static PlanChoices fromJson(Object? source) {
+    final Map<String, Object?>? json = _object(source);
+    if (json == null) return const PlanChoices();
+    final Map<String, Object> values = <String, Object>{};
+    final int? bedrooms = _int(json['bedrooms']);
+    if (bedrooms != null && bedrooms >= minBedrooms && bedrooms <= maxBedrooms) {
+      values['bedrooms'] = bedrooms;
+    }
+    void pick(String key, List<String> allowed) {
+      final Object? value = json[key];
+      if (value is String && allowed.contains(value)) values[key] = value;
+    }
+
+    pick('toilets', toiletOptions);
+    pick('parking', parkingOptions);
+    pick('facing', facings);
+    for (final String name in flags) {
+      final Object? value = json[name];
+      if (value is bool) values[name] = value;
+    }
+    return PlanChoices(Map<String, Object>.unmodifiable(values));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlanChoices &&
+      other._values.length == _values.length &&
+      _values.entries.every((MapEntry<String, Object> e) => other._values[e.key] == e.value);
+
+  @override
+  int get hashCode => Object.hashAllUnordered(
+        _values.entries.map((MapEntry<String, Object> e) => Object.hash(e.key, e.value)),
+      );
+}
+
+/// Something the plan could not give: fewer bedrooms than asked, a room that
+/// did not fit, a Vastu placement missed. [code] is the server's
+/// (`NoteCode` in `house_plan_v2.ts`); [subject] the room or Vastu rule.
+class PlanNote {
+  const PlanNote({required this.code, this.subject});
+
+  final String code;
+  final String? subject;
+
+  static PlanNote? fromJson(Object? source) {
+    final Map<String, Object?>? json = _object(source);
+    final Object? code = json?['code'];
+    if (code is! String || code.isEmpty) return null;
+    final Object? subject = json!['subject'];
+    return PlanNote(code: code, subject: subject is String ? subject : null);
+  }
+}
+
+/// What a plan was made from: the choices the server used (defaults filled
+/// in), which design of them it is, and what it could not give.
+class PlanInfo {
+  const PlanInfo({
+    required this.choices,
+    required this.variant,
+    required this.variants,
+    required this.notes,
+  });
+
+  final PlanChoices choices;
+  final int variant;
+  final int variants;
+  final List<PlanNote> notes;
+
+  static PlanInfo? fromJson(Object? source) {
+    final Map<String, Object?>? json = _object(source);
+    if (json == null) return null;
+    final Object? notes = json['notes'];
+    return PlanInfo(
+      choices: PlanChoices.fromJson(json['choices']),
+      variant: _int(json['variant']) ?? 0,
+      variants: _int(json['variants']) ?? 1,
+      notes: notes is List
+          ? notes.map(PlanNote.fromJson).whereType<PlanNote>().toList()
+          : const <PlanNote>[],
+    );
+  }
+}
+
 /// What the user fills in on the home screen.
 class HouseForm {
   const HouseForm({
@@ -37,6 +173,7 @@ class HouseForm {
     required this.quality,
     required this.scope,
     this.notes = '',
+    this.choices = const PlanChoices(),
   });
 
   final String pincode;
@@ -52,8 +189,12 @@ class HouseForm {
   final HouseQuality quality;
   final HouseScope scope;
 
-  /// The user's own words about the house they want. May be empty.
+  /// Typed wishes from app versions before 2026-12-17; no longer sent or
+  /// read (the server makes plans by code from [choices]).
   final String notes;
+
+  /// The user's wishes as choices; sent beside the form, not in it.
+  final PlanChoices choices;
 
   /// How builders name the number of floors.
   String get floorsLabel => upperFloors == 0 ? 'G' : 'G+$upperFloors';
@@ -66,6 +207,7 @@ class HouseForm {
         quality: quality,
         scope: scope,
         notes: notes,
+        choices: choices,
       );
 
   /// The names the server reads (`validateInputs` in `house_inputs.ts`).
@@ -167,6 +309,10 @@ class PlanRoom {
     );
   }
 }
+
+/// A door's opening, in feet. The plan drawing and the 3D model both cut
+/// doors this wide; the server says only where a door is.
+const double kDoorWidthFt = 3;
 
 /// A door, by the middle of its opening.
 class PlanDoor {
@@ -355,6 +501,7 @@ class HouseSession {
     this.naksha,
     this.madeByAi = false,
     this.kharcha,
+    this.plan,
   });
 
   final String id;
@@ -370,6 +517,10 @@ class HouseSession {
   /// rules.
   final bool madeByAi;
   final Kharcha? kharcha;
+
+  /// The choices, design number and notes of the plan; null for a plot
+  /// without one, or one made before 2026-12-17.
+  final PlanInfo? plan;
 
   /// A plan the server was cut off while making stays "being made" for ever.
   /// After this long it is shown as failed.
@@ -412,6 +563,7 @@ class HouseSession {
       naksha: Naksha.fromJson(json['naksha']),
       madeByAi: json['naksha_source'] == 'ai',
       kharcha: Kharcha.fromJson(json['kharcha']),
+      plan: PlanInfo.fromJson(json['plan']),
     );
   }
 }

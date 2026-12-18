@@ -44,14 +44,20 @@ class OnboardingStore {
 
   Future<void> saveConfig(String config) => _prefs.setString(_configKey, config);
 
+  static const String _appLanguageKey = 'app_language_v1';
+
+  /// Written by versions before 2026-12-16, which had a Hindi/English choice
+  /// for the house screens only. Read, never written: its `hi`/`en` are the
+  /// same codes as [AppLanguage]'s, so that choice carries over.
   static const String _houseLanguageKey = 'house_language_v1';
 
-  /// The language of the house screens (`HouseLanguage.code`). Null until
-  /// the user chooses one: they then get the default, Hindi.
-  String? get houseLanguage => _prefs.getString(_houseLanguageKey);
+  /// The app's language (`AppLanguage.code`), or the house screens' language
+  /// an older version saved. Null until the user chooses one.
+  String? get appLanguage =>
+      _prefs.getString(_appLanguageKey) ?? _prefs.getString(_houseLanguageKey);
 
-  Future<void> saveHouseLanguage(String code) =>
-      _prefs.setString(_houseLanguageKey, code);
+  Future<void> saveAppLanguage(String code) =>
+      _prefs.setString(_appLanguageKey, code);
 
   static const String _referrerCheckedKey = 'install_referrer_checked';
 

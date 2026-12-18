@@ -8,10 +8,12 @@ import '../providers.dart';
 import '../screens/profile_screen.dart';
 import '../services/analytics.dart';
 import '../widgets/track_view.dart';
+import 'house_choices_editor.dart';
 import 'house_models.dart';
 import 'house_providers.dart';
 import 'house_result_screen.dart';
 import 'house_strings.dart';
+import 'house_widgets.dart';
 import 'naksha_view.dart';
 
 /// The app's home for everyone who is signed in (owner's decision,
@@ -89,8 +91,9 @@ class _Header extends ConsumerWidget {
     final HouseStrings strings = ref.watch(houseStringsProvider);
     final HouseQuota? quota = ref.watch(houseQuotaProvider).value;
     final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 8, 12),
+      padding: const EdgeInsets.fromLTRB(20, 18, 16, 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -98,37 +101,44 @@ class _Header extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(title, style: theme.textTheme.headlineSmall),
+                Text(
+                  title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
                 if (quota != null) ...<Widget>[
                   const SizedBox(height: 10),
                   Semantics(
                     identifier: 'house_quota',
-                    child: Chip(
-                      visualDensity: VisualDensity.compact,
-                      avatar: const Icon(Icons.bolt, size: 18),
-                      label: Text(
-                        quota.remaining > 0
-                            ? strings.plansLeft
-                                .replaceFirst('{n}', '${quota.remaining}')
-                            : strings.noPlansLeft,
-                      ),
+                    child: _QuotaPill(
+                      text: quota.remaining > 0
+                          ? strings.plansLeft(quota.remaining)
+                          : strings.noPlansLeft,
                     ),
                   ),
                 ],
               ],
             ),
           ),
+          const SizedBox(width: 8),
           Semantics(
             identifier: 'house_settings_button',
-            child: IconButton(
+            child: IconButton.outlined(
               tooltip: strings.settings,
+              style: IconButton.styleFrom(
+                backgroundColor: colors.surfaceContainerLowest,
+                side: BorderSide(color: colors.outlineVariant),
+              ),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (BuildContext _) => const ProfileScreen(),
@@ -138,6 +148,81 @@ class _Header extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// How many plans are left today, in marigold: a count, not a warning.
+class _QuotaPill extends StatelessWidget {
+  const _QuotaPill({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: colors.tertiaryContainer,
+        borderRadius: BorderRadius.circular(17),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(Icons.bolt, size: 16, color: colors.onTertiaryContainer),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onTertiaryContainer,
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A white card with a thin line, as every block of the form.
+class _FormCard extends StatelessWidget {
+  const _FormCard({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    // A Material, not a coloured box: the Vastu switch's ink needs one.
+    return Material(
+      color: theme.colorScheme.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            title,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          ...children,
+        ],
+      ),
       ),
     );
   }
@@ -155,13 +240,12 @@ class _FormTabState extends ConsumerState<_FormTab> {
   static const int _minSideFt = 10;
   static const int _maxSideFt = 200;
   static const int _maxUpperFloors = 3;
-  static const int _maxNotesLength = 500;
   static final RegExp _pincode = RegExp(r'^[1-9]\d{5}$');
 
   final TextEditingController _pin = TextEditingController();
   final TextEditingController _width = TextEditingController();
   final TextEditingController _length = TextEditingController();
-  final TextEditingController _notes = TextEditingController();
+  PlanChoices _choices = const PlanChoices();
   int _upperFloors = 0;
   HouseQuality _quality = HouseQuality.standard;
   HouseScope _scope = HouseScope.full;
@@ -172,6 +256,9 @@ class _FormTabState extends ConsumerState<_FormTab> {
   /// A request is on its way; see `_once` in the result screen.
   bool _busy = false;
 
+  /// "More options" (toilets, quality, what is built) is open.
+  bool _more = false;
+
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -180,7 +267,6 @@ class _FormTabState extends ConsumerState<_FormTab> {
     _pin.dispose();
     _width.dispose();
     _length.dispose();
-    _notes.dispose();
     super.dispose();
   }
 
@@ -216,7 +302,7 @@ class _FormTabState extends ConsumerState<_FormTab> {
       upperFloors: _upperFloors,
       quality: _quality,
       scope: _scope,
-      notes: _notes.text.trim(),
+      choices: _choices,
     );
   }
 
@@ -248,7 +334,6 @@ class _FormTabState extends ConsumerState<_FormTab> {
           builder: (BuildContext _) => HouseResultScreen(
             sessionId: made.session.id,
             showKharcha: kind == HouseTaskKind.kharcha,
-            notesNotUsed: made.notesApplied == false,
           ),
         ),
       ),
@@ -267,9 +352,28 @@ class _FormTabState extends ConsumerState<_FormTab> {
     final String? lengthError =
         _checked && _side(_length) == null ? strings.sideError : null;
 
+    final ColorScheme colors = theme.colorScheme;
     Widget label(String text) => Padding(
-          padding: const EdgeInsets.only(top: 20, bottom: 8),
-          child: Text(text, style: theme.textTheme.titleSmall),
+          padding: const EdgeInsets.only(top: 14, bottom: 6),
+          child: Text(
+            text,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 12.5,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        );
+
+    InputDecoration fieldLook({String? suffix, String? helper, String? error}) =>
+        InputDecoration(
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          suffixText: suffix,
+          helperText: helper,
+          errorText: error,
+          errorMaxLines: 2,
+          helperMaxLines: 2,
         );
 
     Widget sideField(
@@ -293,12 +397,10 @@ class _FormTabState extends ConsumerState<_FormTab> {
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(3),
                   ],
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    suffixText: strings.feet,
-                    helperText: hint,
-                    errorText: error,
-                    errorMaxLines: 2,
+                  decoration: fieldLook(
+                    suffix: strings.feet,
+                    helper: hint,
+                    error: error,
                   ),
                   onChanged: (String _) {
                     if (_checked) setState(() {});
@@ -309,145 +411,183 @@ class _FormTabState extends ConsumerState<_FormTab> {
           ),
         );
 
-    // Not a lazy list: the whole form is one screenful or two, and a field
-    // scrolled out of view must keep what was typed in it.
-    return SingleChildScrollView(
-      controller: _scroll,
-      padding: const EdgeInsets.only(bottom: 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-        _Header(title: strings.homeTitle, subtitle: strings.homeSubtitle),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              label(strings.fieldPincode),
-              Semantics(
-                identifier: 'house_pincode_field',
-                child: TextField(
-                  controller: _pin,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: <TextInputFormatter>[
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(6),
-                  ],
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    errorText: pinError,
-                  ),
-                  onChanged: (String _) {
-                    if (_checked) setState(() {});
-                  },
-                ),
-              ),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  sideField(
-                    'house_width_field',
-                    _width,
-                    strings.fieldWidth,
-                    strings.fieldWidthHint,
-                    widthError,
-                  ),
-                  const SizedBox(width: 12),
-                  sideField(
-                    'house_length_field',
-                    _length,
-                    strings.fieldLength,
-                    strings.fieldLengthHint,
-                    lengthError,
-                  ),
-                ],
-              ),
-              label(strings.fieldFloors),
-              SegmentedButton<int>(
-                showSelectedIcon: false,
-                segments: <ButtonSegment<int>>[
-                  for (int floors = 0; floors <= _maxUpperFloors; floors++)
-                    ButtonSegment<int>(
-                      value: floors,
-                      label: Text(floors == 0 ? 'G' : 'G+$floors'),
-                    ),
-                ],
-                selected: <int>{_upperFloors},
-                onSelectionChanged: (Set<int> selected) =>
-                    setState(() => _upperFloors = selected.first),
-              ),
-              label(strings.fieldQuality),
-              SegmentedButton<HouseQuality>(
-                showSelectedIcon: false,
-                segments: <ButtonSegment<HouseQuality>>[
-                  for (final HouseQuality quality in HouseQuality.values)
-                    ButtonSegment<HouseQuality>(
-                      value: quality,
-                      label: Text(strings.qualities[quality]!),
-                    ),
-                ],
-                selected: <HouseQuality>{_quality},
-                onSelectionChanged: (Set<HouseQuality> selected) =>
-                    setState(() => _quality = selected.first),
-              ),
-              label(strings.fieldScope),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: <Widget>[
-                  for (final HouseScope scope in HouseScope.values)
-                    ChoiceChip(
-                      label: Text(strings.scopes[scope]!),
-                      selected: scope == _scope,
-                      onSelected: (bool _) => setState(() => _scope = scope),
-                    ),
-                ],
-              ),
-              label(strings.fieldNotes),
-              Semantics(
-                identifier: 'house_notes_field',
-                child: TextField(
-                  controller: _notes,
-                  minLines: 3,
-                  maxLines: 5,
-                  maxLength: _maxNotesLength,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    hintText: strings.notesHint,
-                    hintMaxLines: 2,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Semantics(
-                identifier: 'house_make_naksha_button',
-                child: FilledButton.icon(
-                  onPressed: () => _make(HouseTaskKind.naksha),
-                  icon: const Icon(Icons.grid_view_outlined),
-                  label: Text(strings.makeNaksha),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(56),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Semantics(
-                identifier: 'house_get_kharcha_button',
-                child: OutlinedButton.icon(
-                  onPressed: () => _make(HouseTaskKind.kharcha),
-                  icon: const Icon(Icons.currency_rupee),
-                  label: Text(strings.getKharcha),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(56),
-                  ),
-                ),
-              ),
+    final Widget plotCard = _FormCard(
+      title: strings.l.houseSectionPlot,
+      children: <Widget>[
+        label(strings.fieldPincode),
+        Semantics(
+          identifier: 'house_pincode_field',
+          child: TextField(
+            controller: _pin,
+            keyboardType: TextInputType.number,
+            inputFormatters: <TextInputFormatter>[
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
             ],
+            decoration: fieldLook(error: pinError),
+            onChanged: (String _) {
+              if (_checked) setState(() {});
+            },
           ),
         ),
-        ],
-      ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            sideField(
+              'house_width_field',
+              _width,
+              strings.fieldWidth,
+              strings.fieldWidthHint,
+              widthError,
+            ),
+            const SizedBox(width: 10),
+            sideField(
+              'house_length_field',
+              _length,
+              strings.fieldLength,
+              strings.fieldLengthHint,
+              lengthError,
+            ),
+          ],
+        ),
+        label(strings.fieldFloors),
+        HouseSegmentTrack<int>(
+          key: const ValueKey<String>('house_floors'),
+          options: <int>[for (int f = 0; f <= _maxUpperFloors; f++) f],
+          selected: _upperFloors,
+          label: (int floors) => floors == 0 ? 'G' : 'G+$floors',
+          onSelected: (int floors) => setState(() => _upperFloors = floors),
+        ),
+      ],
+    );
+
+    final Widget homeCard = _FormCard(
+      title: strings.l.houseSectionHome,
+      children: <Widget>[
+        // Wishes as choices (2026-12-17): plans are made by code, no AI.
+        HouseChoicesEditor(
+          value: _choices,
+          strings: strings,
+          upperFloors: _upperFloors,
+          showToilets: false,
+          onChanged: (PlanChoices next) => setState(() => _choices = next),
+        ),
+      ],
+    );
+
+    final Widget moreCard = _FormCard(
+      title: strings.fieldQuality,
+      children: <Widget>[
+        const SizedBox(height: 8),
+        HouseSegmentTrack<HouseQuality>(
+          key: const ValueKey<String>('house_quality'),
+          options: HouseQuality.values,
+          selected: _quality,
+          label: (HouseQuality quality) => strings.qualities[quality]!,
+          onSelected: (HouseQuality quality) =>
+              setState(() => _quality = quality),
+        ),
+        label(strings.l.houseChoiceToilets),
+        HouseToiletChoices(
+          value: _choices,
+          strings: strings,
+          onChanged: (PlanChoices next) => setState(() => _choices = next),
+        ),
+        label(strings.fieldScope),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <Widget>[
+            for (final HouseScope scope in HouseScope.values)
+              HouseChoicePill(
+                identifier: 'house_scope_${scope.name}',
+                label: strings.scopes[scope]!,
+                selected: scope == _scope,
+                onTap: () => setState(() => _scope = scope),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    return Column(
+      children: <Widget>[
+        Expanded(
+          // Not a lazy list: the whole form is one screenful or two, and a
+          // field scrolled out of view must keep what was typed in it.
+          child: SingleChildScrollView(
+            controller: _scroll,
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _Header(title: strings.homeTitle, subtitle: strings.homeSubtitle),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      const SizedBox(height: 6),
+                      plotCard,
+                      const SizedBox(height: 12),
+                      homeCard,
+                      const SizedBox(height: 4),
+                      Semantics(
+                        identifier: 'house_more_options',
+                        child: TextButton.icon(
+                          onPressed: () => setState(() => _more = !_more),
+                          icon: Icon(
+                            _more ? Icons.expand_less : Icons.expand_more,
+                          ),
+                          label: Text(
+                            _more
+                                ? strings.l.houseFewerOptions
+                                : strings.l.houseMoreOptions,
+                          ),
+                        ),
+                      ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 200),
+                        alignment: Alignment.topCenter,
+                        child: _more ? moreCard : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // Pinned: the two things to do are always in reach.
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.scaffoldBackgroundColor,
+            border: Border(top: BorderSide(color: colors.outlineVariant)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Semantics(
+                  identifier: 'house_make_naksha_button',
+                  child: FilledButton(
+                    onPressed: () => _make(HouseTaskKind.naksha),
+                    child: Text(strings.makeNaksha),
+                  ),
+                ),
+                Semantics(
+                  identifier: 'house_get_kharcha_button',
+                  child: TextButton(
+                    onPressed: () => _make(HouseTaskKind.kharcha),
+                    child: Text(strings.getKharcha),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

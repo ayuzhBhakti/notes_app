@@ -1,34 +1,66 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../providers.dart';
+import 'house_3d_model.dart';
+import 'house_choices_editor.dart';
+import 'house_3d_view.dart';
 import 'house_models.dart';
+import 'house_pack.dart';
 import 'house_providers.dart';
 import 'house_strings.dart';
+import 'house_widgets.dart';
 import 'naksha_view.dart';
 
-/// Hands a plan (as a picture) or a cost (as words) to the phone's share
-/// sheet. A provider so tests can see what would have been shared.
+/// A file handed to the share sheet: a plan or the 3D view as a PNG, or the
+/// house pack as a PDF.
+@immutable
+class HouseShareFile {
+  const HouseShareFile({
+    required this.bytes,
+    required this.mimeType,
+    required this.name,
+  });
+
+  /// A plan or a 3D view, as the share sheet names it.
+  const HouseShareFile.png(this.bytes)
+      : mimeType = 'image/png',
+        name = 'naksha.png';
+
+  final Uint8List bytes;
+  final String mimeType;
+  final String name;
+}
+
+/// Hands a plan or a 3D view (a picture), a cost (words) or the house pack
+/// (a PDF) to the phone's share sheet. A provider so tests can see what
+/// would have been shared.
 typedef HouseShare = Future<void> Function({
   required String text,
-  Uint8List? png,
+  HouseShareFile? file,
 });
 
 final Provider<HouseShare> houseShareProvider = Provider<HouseShare>(
-  (Ref ref) => ({required String text, Uint8List? png}) async {
+  (Ref ref) => ({required String text, HouseShareFile? file}) async {
     await SharePlus.instance.share(
       ShareParams(
         text: text,
-        files: png == null
+        files: file == null
             ? null
             : <XFile>[
-                XFile.fromData(png, mimeType: 'image/png', name: 'naksha.png'),
+                XFile.fromData(
+                  file.bytes,
+                  mimeType: file.mimeType,
+                  name: file.name,
+                ),
               ],
-        fileNameOverrides: png == null ? null : <String>['naksha.png'],
+        fileNameOverrides: file == null ? null : <String>[file.name],
       ),
     );
   },
@@ -188,13 +220,16 @@ class _HouseTaskScreenState extends ConsumerState<_HouseTaskScreen> {
   }
 }
 
-/// One plot: its plan and its cost, each with what can be done next.
+/// The result screen's tabs.
+enum _HouseTab { naksha, kharcha, model3d }
+
+/// One plot: its plan, its cost and its 3D model, each with what can be done
+/// next.
 class HouseResultScreen extends ConsumerStatefulWidget {
   const HouseResultScreen({
     super.key,
     required this.sessionId,
     this.showKharcha = false,
-    this.notesNotUsed = false,
   });
 
   final String sessionId;
@@ -202,18 +237,28 @@ class HouseResultScreen extends ConsumerStatefulWidget {
   /// Open on the cost rather than the plan.
   final bool showKharcha;
 
-  /// The user wrote wishes and the plan was made without them.
-  final bool notesNotUsed;
-
   @override
   ConsumerState<HouseResultScreen> createState() => _HouseResultScreenState();
 }
 
 class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
-  late bool _showKharcha = widget.showKharcha;
-  late bool _notesNotUsed = widget.notesNotUsed;
+  late _HouseTab _tab =
+      widget.showKharcha ? _HouseTab.kharcha : _HouseTab.naksha;
   int _floor = 0;
   bool _sharing = false;
+
+  /// The house pack is being made: its button shows it and does nothing.
+  bool _packing = false;
+
+  /// Kept here, not in the 3D view, so it survives a visit to another tab.
+  House3dMode _mode3d = House3dMode.dollhouse;
+
+  /// The 3D drawing's boundary, to share it as a picture.
+  final GlobalKey _picture3d = GlobalKey();
+
+  /// A picture of the 3D drawing as shown, this many times its size on
+  /// screen: as sharp as the plan's picture.
+  static const double _picture3dScale = 4;
 
   HouseActions get _actions => ref.read(houseActionsProvider);
 
@@ -239,7 +284,7 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
           kind: HouseTaskKind.naksha,
           task: () => _actions.makeNaksha(sessionId: widget.sessionId),
         );
-        if (result != null && mounted) setState(() => _showKharcha = false);
+        if (result != null && mounted) setState(() => _tab = _HouseTab.naksha);
       });
 
   Future<void> _makeKharcha() => _once(() async {
@@ -249,32 +294,67 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
           kind: HouseTaskKind.kharcha,
           task: () => _actions.makeKharcha(sessionId: widget.sessionId),
         );
-        if (result != null && mounted) setState(() => _showKharcha = true);
+        if (result != null && mounted) setState(() => _tab = _HouseTab.kharcha);
       });
 
   Future<void> _change() => _once(_askAndChange);
 
   Future<void> _askAndChange() async {
-    final String? changes = await showModalBottomSheet<String>(
+    final HouseSession? session = _session;
+    if (session == null) return;
+    final PlanChoices? choices = await showModalBottomSheet<PlanChoices>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (BuildContext _) => const _ChangeSheet(),
+      builder: (BuildContext _) => _ChangeSheet(
+        initial: session.plan?.choices ?? session.form.choices,
+        upperFloors: session.form.upperFloors,
+      ),
     );
-    if (changes == null || !mounted) return;
+    if (choices == null || !mounted) return;
+    await _remake(choices);
+  }
+
+  /// This plot as it is now (outside build).
+  HouseSession? get _session =>
+      findHouseSession(ref.read(houseSessionsProvider), widget.sessionId);
+
+  /// The next design of the same choices: free of AI, one of the day's plans.
+  Future<void> _another() => _once(() => _remake(null));
+
+  /// A new plan from [choices], or the next design when null.
+  Future<void> _remake(PlanChoices? choices) async {
     final HouseResult? result = await runHouseTask(
       context,
       ref,
       kind: HouseTaskKind.naksha,
-      task: () => _actions.changeNaksha(widget.sessionId, changes),
+      task: () => _actions.changeNaksha(widget.sessionId, choices: choices),
     );
-    if (result != null && mounted) {
-      setState(() {
-        _floor = 0;
-        // The new plan was made from what they wrote.
-        _notesNotUsed = false;
-      });
-    }
+    if (result != null && mounted) setState(() => _floor = 0);
+  }
+
+  /// The plan's notes in this language, and "design n of total".
+  List<Widget> _planNotes(HouseSession session, HouseStrings strings) {
+    final PlanInfo? plan = session.plan;
+    if (plan == null) return const <Widget>[];
+    final List<String> notes = <String>[
+      for (final PlanNote note in plan.notes) ?strings.noteText(note),
+    ];
+    return <Widget>[
+      if (plan.variants > 1)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            strings.l.houseDesignOf('${plan.variant + 1}', '${plan.variants}'),
+            style: Theme.of(context).textTheme.labelLarge,
+          ),
+        ),
+      for (final String note in notes) ...<Widget>[
+        _Note(text: note, icon: Icons.info_outline),
+        const SizedBox(height: 8),
+      ],
+      if (notes.isNotEmpty) const SizedBox(height: 4),
+    ];
   }
 
   Future<void> _share(HouseSession session, HouseStrings strings) async {
@@ -285,7 +365,13 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
     final Naksha? naksha = session.naksha;
     final Kharcha? kharcha = session.kharcha;
     try {
-      if (_showKharcha && kharcha != null) {
+      if (_tab == _HouseTab.model3d && naksha != null) {
+        ref.read(analyticsProvider).houseShared('model_3d');
+        await ref.read(houseShareProvider)(
+          text: '${_title(session, strings)}\n${strings.conceptNote}\n$caption',
+          file: HouseShareFile.png(await _picture3dPng()),
+        );
+      } else if (_tab == _HouseTab.kharcha && kharcha != null) {
         ref.read(analyticsProvider).houseShared('kharcha');
         await ref.read(houseShareProvider)(
           text: _kharchaText(session, kharcha, strings, caption),
@@ -296,7 +382,9 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
             naksha.floors[_floor.clamp(0, naksha.floors.length - 1)];
         await ref.read(houseShareProvider)(
           text: '${_title(session, strings)}\n$caption',
-          png: await nakshaPng(naksha: naksha, floor: floor, strings: strings),
+          file: HouseShareFile.png(
+            await nakshaPng(naksha: naksha, floor: floor, strings: strings),
+          ),
         );
       }
     } catch (_) {
@@ -307,6 +395,159 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
+  }
+
+  /// Makes the house pack on the phone and hands it to the share sheet.
+  Future<void> _sharePack(HouseSession session, HouseStrings strings) async {
+    if (_packing) return;
+    setState(() => _packing = true);
+    final String caption = strings.shareCaption
+        .replaceFirst('{app}', ref.read(remoteConfigProvider).appName);
+    final Stopwatch clock = Stopwatch()..start();
+    try {
+      final HousePack pack =
+          await makeHousePack(session: session, strings: strings);
+      ref.read(analyticsProvider).housePackShared(
+            floors: session.naksha?.floors.length ?? 0,
+            pages: pack.pageCount,
+            ms: clock.elapsedMilliseconds,
+            withCost: session.kharcha != null,
+          );
+      await ref.read(houseShareProvider)(
+        text: '${_title(session, strings)}\n${strings.conceptNote}\n$caption',
+        file: HouseShareFile(
+          bytes: pack.bytes,
+          mimeType: kHousePackMimeType,
+          name: pack.fileName,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(strings.packFailed)));
+      }
+    } finally {
+      if (mounted) setState(() => _packing = false);
+    }
+  }
+
+  /// The button that makes the house pack, with a spinner while it is made.
+  Widget _packButton(HouseSession session, HouseStrings strings) => Semantics(
+        identifier: 'house_pack_button',
+        child: FilledButton.tonalIcon(
+          onPressed: _packing ? null : () => _sharePack(session, strings),
+          icon: _packing
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.picture_as_pdf_outlined),
+          label: Text(_packing ? strings.packMaking : strings.packButton),
+        ),
+      );
+
+  /// The house pack offered as a dark card under the model: what it is for
+  /// (the builder) and one marigold Send button.
+  Widget _packCard(HouseSession session, HouseStrings strings, ThemeData theme) {
+    final ColorScheme colors = theme.colorScheme;
+    const Color card = Color(0xFF16131F);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: card,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Icon(Icons.picture_as_pdf_outlined, color: Colors.white, size: 28),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  strings.l.housePackCardTitle,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _packing ? strings.packMaking : strings.l.housePackCardBody,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Colors.white.withValues(alpha: 0.72),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Semantics(
+            identifier: 'house_pack_button',
+            child: FilledButton(
+              onPressed: _packing ? null : () => _sharePack(session, strings),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFF2B455),
+                foregroundColor: card,
+                minimumSize: const Size(0, 40),
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                textStyle: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              child: _packing
+                  ? SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.onSurface,
+                      ),
+                    )
+                  : Text(strings.l.housePackCardSend),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The 3D drawing exactly as it is on the screen now.
+  Future<Uint8List> _picture3dPng() async {
+    final RenderObject? boundary =
+        _picture3d.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary) {
+      throw StateError('The 3D view is not on the screen');
+    }
+    final ui.Image image =
+        await boundary.toImage(pixelRatio: _picture3dScale);
+    try {
+      final ByteData? bytes =
+          await image.toByteData(format: ui.ImageByteFormat.png);
+      if (bytes == null) throw StateError('The 3D view could not be drawn');
+      return bytes.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+
+  void _openTab(_HouseTab tab, HouseSession session) {
+    if (tab == _tab) return;
+    setState(() => _tab = tab);
+    final Naksha? naksha = session.naksha;
+    if (tab == _HouseTab.model3d && naksha != null) {
+      ref
+          .read(analyticsProvider)
+          .house3dViewed(floors: naksha.floors.length, mode: _mode3d.name);
+    }
+  }
+
+  /// "30 × 40 ft · G+1": the plot, as the screen's title.
+  static String _sizeLine(HouseSession session, HouseStrings strings) {
+    final HouseForm form = session.form;
+    return '${form.widthFt} × ${form.lengthFt} ${strings.feet} · '
+        '${form.floorsLabel}';
   }
 
   static String _title(HouseSession session, HouseStrings strings) {
@@ -352,26 +593,33 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
         body: Center(child: Text(strings.errorFailed)),
       );
     }
-    final bool canShare = _showKharcha
+    final bool canShare = _tab == _HouseTab.kharcha
         ? session.kharcha != null
         : session.naksha != null;
 
     return Scaffold(
       appBar: AppBar(
+        titleSpacing: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(
-              session.form.pincode,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
             // One line each, whatever the text size: the bar does not grow.
             Text(
-              _title(session, strings),
+              _sizeLine(session, strings),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              '${session.form.pincode} · '
+              '${strings.qualities[session.form.quality]}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 12,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
@@ -379,13 +627,27 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
         ),
         actions: <Widget>[
           if (canShare)
-            Semantics(
-              identifier: 'house_share_button',
-              child: IconButton(
-                tooltip: strings.share,
-                onPressed:
-                    _sharing ? null : () => _share(session, strings),
-                icon: const Icon(Icons.share_outlined),
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Semantics(
+                identifier: 'house_share_button',
+                child: OutlinedButton.icon(
+                  onPressed:
+                      _sharing ? null : () => _share(session, strings),
+                  icon: const Icon(Icons.share_outlined, size: 18),
+                  label: Text(strings.share),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    backgroundColor: theme.colorScheme.surfaceContainerLowest,
+                    side: BorderSide(color: theme.colorScheme.outlineVariant),
+                    textStyle: theme.textTheme.labelLarge?.copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ),
             ),
         ],
@@ -399,21 +661,28 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-            SegmentedButton<bool>(
-              showSelectedIcon: false,
-              segments: <ButtonSegment<bool>>[
-                ButtonSegment<bool>(value: false, label: Text(strings.naksha)),
-                ButtonSegment<bool>(value: true, label: Text(strings.kharcha)),
+            HouseSegmentTrack<_HouseTab>(
+              options: const <_HouseTab>[
+                _HouseTab.naksha,
+                _HouseTab.model3d,
+                _HouseTab.kharcha,
               ],
-              selected: <bool>{_showKharcha},
-              onSelectionChanged: (Set<bool> selected) =>
-                  setState(() => _showKharcha = selected.first),
+              selected: _tab,
+              label: (_HouseTab tab) => switch (tab) {
+                _HouseTab.naksha => strings.naksha,
+                _HouseTab.model3d => strings.model3dTab,
+                _HouseTab.kharcha => strings.kharcha,
+              },
+              identifierOf: (_HouseTab tab) =>
+                  tab == _HouseTab.model3d ? 'house_3d_tab' : null,
+              onSelected: (_HouseTab tab) => _openTab(tab, session),
             ),
             const SizedBox(height: 20),
-            if (_showKharcha)
-              ..._kharchaTab(session, strings, theme)
-            else
-              ..._nakshaTab(session, strings, theme),
+            ...switch (_tab) {
+              _HouseTab.naksha => _nakshaTab(session, strings, theme),
+              _HouseTab.kharcha => _kharchaTab(session, strings, theme),
+              _HouseTab.model3d => _model3dTab(session, strings, theme),
+            },
             ],
           ),
         ),
@@ -452,19 +721,19 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
     }
     final int floorIndex = _floor.clamp(0, naksha.floors.length - 1);
     return <Widget>[
-      if (_notesNotUsed) ...<Widget>[
-        _Note(text: strings.notesNotUsed, icon: Icons.info_outline),
-        const SizedBox(height: 12),
-      ],
+      // What the plan could not give (fewer bedrooms, a room that did not
+      // fit, a Vastu placement), and which design of the choices this is.
+      ..._planNotes(session, strings),
       if (naksha.floors.length > 1) ...<Widget>[
         Wrap(
-          spacing: 8,
+          spacing: 6,
+          runSpacing: 6,
           children: <Widget>[
             for (int i = 0; i < naksha.floors.length; i++)
-              ChoiceChip(
-                label: Text(strings.floorName(naksha.floors[i].level)),
+              _FloorPill(
+                label: strings.floorName(naksha.floors[i].level),
                 selected: i == floorIndex,
-                onSelected: (bool _) => setState(() => _floor = i),
+                onTap: () => setState(() => _floor = i),
               ),
           ],
         ),
@@ -476,35 +745,62 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
         // their sizes are read out instead.
         label: _spoken(naksha.floors[floorIndex], strings),
         image: true,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: _ZoomablePlan(
-            child: NakshaView(
-              naksha: naksha,
-              floor: naksha.floors[floorIndex],
-              strings: strings,
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: _ZoomablePlan(
+              child: NakshaView(
+                naksha: naksha,
+                floor: naksha.floors[floorIndex],
+                strings: strings,
+              ),
             ),
           ),
         ),
       ),
       const SizedBox(height: 12),
       _Note(text: strings.conceptNote),
-      const SizedBox(height: 20),
-      Semantics(
-        identifier: 'house_change_button',
-        child: OutlinedButton.icon(
-          onPressed: _change,
-          icon: const Icon(Icons.refresh),
-          label: Text(strings.change),
-        ),
+      const SizedBox(height: 16),
+      // The two ways to change it, side by side; then its cost.
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: Semantics(
+              identifier: 'house_change_button',
+              child: _TwoLineOutlined(
+                onPressed: _another,
+                icon: Icons.refresh,
+                label: strings.change,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Semantics(
+              identifier: 'house_change_choices_button',
+              child: _TwoLineOutlined(
+                onPressed: _change,
+                icon: Icons.tune,
+                label: strings.l.houseChangeChoices,
+              ),
+            ),
+          ),
+        ],
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 10),
       Semantics(
         identifier: 'house_kharcha_for_this',
         child: FilledButton.icon(
           onPressed: session.kharcha == null
               ? _makeKharcha
-              : () => setState(() => _showKharcha = true),
+              : () => setState(() => _tab = _HouseTab.kharcha),
           icon: const Icon(Icons.currency_rupee),
           label: Text(
             session.kharcha == null
@@ -513,6 +809,36 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
           ),
         ),
       ),
+      const SizedBox(height: 10),
+      _packButton(session, strings),
+    ];
+  }
+
+  /// The house in 3D, made on the phone from the plan: free, no server.
+  List<Widget> _model3dTab(
+    HouseSession session,
+    HouseStrings strings,
+    ThemeData theme,
+  ) {
+    final Naksha? naksha = session.naksha;
+    // No plan yet: the same as the plan tab says, with its button.
+    if (naksha == null) return _nakshaTab(session, strings, theme);
+    return <Widget>[
+      House3dView(
+        naksha: naksha,
+        strings: strings,
+        mode: _mode3d,
+        onModeChanged: (House3dMode mode) => setState(() => _mode3d = mode),
+        pictureKey: _picture3d,
+      ),
+      const SizedBox(height: 12),
+      _Note(text: strings.model3dHint, icon: Icons.touch_app_outlined),
+      const SizedBox(height: 8),
+      const SizedBox(height: 12),
+      _packCard(session, strings, theme),
+      const SizedBox(height: 12),
+      // Never without this: the model is the plan's first sketch, in 3D.
+      _Note(text: strings.conceptNote),
     ];
   }
 
@@ -563,11 +889,11 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
               const Divider(height: 28),
               _Stat(
                 label: strings.statArea,
-                value: '${_grouped(kharcha.builtUpSqft)} ${strings.sqft}',
+                value: '${groupedIndian(kharcha.builtUpSqft)} ${strings.sqft}',
               ),
               _Stat(
                 label: strings.statRate,
-                value: '₹${_grouped(kharcha.ratePerSqft)} ${strings.perSqft}',
+                value: '₹${groupedIndian(kharcha.ratePerSqft)} ${strings.perSqft}',
               ),
               _Stat(label: strings.statFloors, value: session.form.floorsLabel),
             ],
@@ -586,10 +912,15 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
               Row(
                 children: <Widget>[
                   Expanded(child: Text(strings.costHead(item.key))),
-                  Text(
-                    '${strings.money(item.amount)}  ·  ${item.percent}%',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(width: 8),
+                  // Wraps rather than overflows at a large text size.
+                  Flexible(
+                    child: Text(
+                      '${strings.money(item.amount)}  ·  ${item.percent}%',
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -631,25 +962,90 @@ class _HouseResultScreenState extends ConsumerState<HouseResultScreen> {
   static String _trim(double feet) =>
       feet == feet.roundToDouble() ? '${feet.round()}' : '$feet';
 
-  /// 1200 as 1,200 and 120000 as 1,20,000, the way amounts are written in
-  /// India.
-  static String _grouped(int value) {
-    final String digits = value.toString();
-    if (digits.length <= 3) return digits;
-    final String lastThree = digits.substring(digits.length - 3);
-    final String rest = digits.substring(0, digits.length - 3);
-    final StringBuffer out = StringBuffer();
-    for (int i = 0; i < rest.length; i++) {
-      if (i > 0 && (rest.length - i).isEven) out.write(',');
-      out.write(rest[i]);
-    }
-    return '$out,$lastThree';
-  }
 }
 
 /// The drawing, which can be pinched larger and then dragged about. Until it
 /// has been enlarged a drag is left to the page: a plan fills most of the
 /// screen, and would otherwise be a place where the page cannot be scrolled.
+/// A floor to look at: ink when chosen, white with a line otherwise.
+class _FloorPill extends StatelessWidget {
+  const _FloorPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? colors.onSurface : colors.surfaceContainerLowest,
+        shape: StadiumBorder(
+          side: selected
+              ? BorderSide.none
+              : BorderSide(color: colors.outlineVariant),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Text(
+              label,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: selected ? colors.surface : colors.onSurface,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An outlined violet button whose label may take two lines (half a
+/// screen wide, in any of the eight languages).
+class _TwoLineOutlined extends StatelessWidget {
+  const _TwoLineOutlined({
+    required this.onPressed,
+    required this.icon,
+    required this.label,
+  });
+
+  final VoidCallback onPressed;
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
+      label: Text(label, textAlign: TextAlign.center, maxLines: 2),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: colors.primary,
+        side: BorderSide(color: colors.primary, width: 1.5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
 class _ZoomablePlan extends StatefulWidget {
   const _ZoomablePlan({required this.child});
 
@@ -715,7 +1111,14 @@ class _Stat extends StatelessWidget {
                 ),
               ),
             ),
-            Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                value,
+                textAlign: TextAlign.end,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
         ),
       );
@@ -772,93 +1175,68 @@ class _Empty extends StatelessWidget {
 }
 
 /// Asks what to change. Pops with the words, or null when dismissed.
+/// The plan's choices, to change; pops the new choices, or nothing.
 class _ChangeSheet extends ConsumerStatefulWidget {
-  const _ChangeSheet();
+  const _ChangeSheet({required this.initial, required this.upperFloors});
+
+  final PlanChoices initial;
+  final int upperFloors;
 
   @override
   ConsumerState<_ChangeSheet> createState() => _ChangeSheetState();
 }
 
 class _ChangeSheetState extends ConsumerState<_ChangeSheet> {
-  /// As the server allows (`MAX_CHANGES_LENGTH` in `house_service.ts`).
-  static const int _maxLength = 500;
-
-  final TextEditingController _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  late PlanChoices _choices = widget.initial;
 
   @override
   Widget build(BuildContext context) {
     final HouseStrings strings = ref.watch(houseStringsProvider);
     final ThemeData theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        24,
-        0,
-        24,
-        24 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(strings.changeTitle, style: theme.textTheme.titleLarge),
-          const SizedBox(height: 6),
-          Text(strings.changeSubtitle, style: theme.textTheme.bodyMedium),
-          const SizedBox(height: 16),
-          Semantics(
-            identifier: 'house_change_field',
-            child: TextField(
-              controller: _controller,
-              autofocus: true,
-              minLines: 3,
-              maxLines: 5,
-              maxLength: _maxLength,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(
-                hintText: strings.changeHint,
-                hintMaxLines: 3,
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (String _) => setState(() {}),
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(strings.l.houseChoicesSheetTitle, style: theme.textTheme.titleLarge),
+            HouseChoicesEditor(
+              value: _choices,
+              strings: strings,
+              upperFloors: widget.upperFloors,
+              onChanged: (PlanChoices next) => setState(() => _choices = next),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            strings.usesOnePlan,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(strings.cancel),
-                ),
+            const SizedBox(height: 4),
+            Text(
+              strings.usesOnePlan,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Semantics(
-                  identifier: 'house_change_confirm',
-                  child: FilledButton(
-                    onPressed: _controller.text.trim().isEmpty
-                        ? null
-                        : () => Navigator.of(context)
-                            .pop(_controller.text.trim()),
-                    child: Text(strings.changeConfirm),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text(strings.cancel),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Semantics(
+                    identifier: 'house_change_confirm',
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(context).pop(_choices),
+                      child: Text(strings.l.houseChoicesSheetConfirm),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

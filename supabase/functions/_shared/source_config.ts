@@ -16,7 +16,8 @@ export type ColumnKind =
   | "color"
   | "ratio"
   | "bool"
-  | "amount";
+  | "amount"
+  | "period";
 
 export interface SourceColumn {
   key: string;
@@ -54,6 +55,10 @@ export const SOURCE_COLUMNS: readonly SourceColumn[] = [
   { key: "cashfree_plan_id", kind: "text" },
   { key: "cashfree_trial_amount", kind: "amount" },
   { key: "cashfree_recurring_amount", kind: "amount" },
+  // The plan new users from this source are offered: month or week (null: the global
+  // app_config.plan_period). Read server-side by my_plan and create-cashfree-subscription; it only
+  // ever applies to accounts made after app_config.new_plan_users_since.
+  { key: "plan_period", kind: "period" },
 ] as const;
 
 const COLUMN_BY_KEY = new Map<string, SourceColumn>(
@@ -109,7 +114,8 @@ export function coerceColumn(
     // price server-side but as the app's built-in default on the paywall, so
     // the display and the charge could disagree. Every other field keeps ""
     // as a deliberate "hide this part".
-    return { value: column.kind === "amount" ? null : "" };
+    // A period is inherit-or-set as well: blank inherits the global plan_period.
+    return { value: column.kind === "amount" || column.kind === "period" ? null : "" };
   }
 
   switch (column.kind) {
@@ -141,6 +147,13 @@ export function coerceColumn(
         return { error: `${key} must be a positive amount` };
       }
       return { value };
+    }
+    case "period": {
+      const period = value.toLowerCase();
+      if (period !== "month" && period !== "week") {
+        return { error: `${key} must be month or week` };
+      }
+      return { value: period };
     }
     case "text":
       return { value };

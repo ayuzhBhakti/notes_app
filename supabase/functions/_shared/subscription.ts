@@ -1,5 +1,12 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import type { ResolvedAppConfig } from "./app_config.ts";
+import {
+  accessEndsAt,
+  findOnDemandMandate,
+  isDebitPaymentId,
+  type OnDemandMandate,
+  type Period,
+} from "./on_demand.ts";
 
 export type PlanType = "trial" | "monthly";
 export type PaymentStatus = "pending" | "success" | "failed";
@@ -33,6 +40,12 @@ export interface RecordPaymentInput {
    * but the user may be paying on another mandate and must not be set to expired.
    */
   expireProfileOnFailure?: boolean;
+  /**
+   * The on-demand mandate the payment is on (null: PERIODIC), when the caller has read it already.
+   * Left out, a successful payment looks it up. Decides what a paid period is (a month or a week)
+   * and whether access gets the on-demand buffer.
+   */
+  mandate?: OnDemandMandate | null;
 }
 
 const TRIAL_MS = 24 * 60 * 60 * 1000;
@@ -47,8 +60,20 @@ export function monthlyEndsAt(from = Date.now()): string {
   return date.toISOString();
 }
 
-export function planEndsAt(planType: PlanType, from = Date.now()): string {
-  return planType === "trial" ? trialEndsAt(from) : monthlyEndsAt(from);
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function weeklyEndsAt(from = Date.now()): string {
+  return new Date(from + WEEK_MS).toISOString();
+}
+
+/**
+ * The end of what a payment buys: 24 h for the trial, else one period of its mandate. PERIODIC
+ * mandates are always monthly. plan_type stays 'monthly' for a paid week too (CashAlert's D-65):
+ * it means "a paid period", and reports split weeks from months through on_demand_mandates.
+ */
+export function planEndsAt(planType: PlanType, from = Date.now(), period: Period = "month"): string {
+  if (planType === "trial") return trialEndsAt(from);
+  return period === "week" ? weeklyEndsAt(from) : monthlyEndsAt(from);
 }
 
 export function profileStatusForPlan(
@@ -143,6 +168,31 @@ export function resolvePlanType(
   return "monthly";
 }
 
+/**
+ * What a payment on an on-demand mandate is recorded as, by whichever path sees it first (the
+ * webhook, verify or on-demand-debits). One of our debits or retries (<mandate>_d<n>[_r<n>]) is a
+ * paid period at what Cashfree took, else the mandate's own price; a ladder try of ₹1 is still a
+ * period, never a trial. Anything else on the mandate is its authorisation, the trial, at what was
+ * taken, else the trial amount.
+ */
+export function onDemandCharge(
+  mandate: OnDemandMandate,
+  paymentId: string | null | undefined,
+  paymentType: string | undefined,
+  charged: number | null,
+  config: ResolvedAppConfig,
+): { planType: PlanType; amount: number } {
+  const taken = charged !== null && Number.isFinite(charged) && charged > 0 ? charged : null;
+  if (isDebitPaymentId(paymentId)) {
+    return { planType: "monthly", amount: taken ?? mandate.amount };
+  }
+  const planType = resolvePlanType(paymentType, taken ?? mandate.amount, config);
+  return {
+    planType,
+    amount: taken ?? (planType === "trial" ? config.cashfreeTrialAmount : mandate.amount),
+  };
+}
+
 export function resolvePaymentId(
   payload: Record<string, unknown>,
   cashfreeSubscriptionId: string,
@@ -193,12 +243,45 @@ export async function findUserByLedgerSubscription(
   return (data?.user_id as string | undefined) ?? null;
 }
 
+/**
+ * Whether [subscriptionId] belongs to [userId], before anything is recorded under them (verify
+ * takes the id from the request body). Yes when it is the mandate on their profile, Cashfree's tag
+ * (subscription_tags.user_id, set at checkout) names them, it is their on-demand mandate, or it is
+ * already in their payment log. Anything else is someone else's, or unknown: refused.
+ */
+export async function isCallersMandate(
+  client: SupabaseClient,
+  userId: string,
+  subscriptionId: string,
+  known: { profileMandateId?: string | null; tagUserId?: string | null },
+): Promise<boolean> {
+  if (known.profileMandateId && known.profileMandateId === subscriptionId) return true;
+  if (known.tagUserId && known.tagUserId === userId) return true;
+  const { data: onDemand } = await client
+    .from("on_demand_mandates")
+    .select("user_id")
+    .eq("cashfree_subscription_id", subscriptionId)
+    .maybeSingle();
+  if ((onDemand as { user_id?: string } | null)?.user_id === userId) return true;
+  return (await findUserByLedgerSubscription(client, subscriptionId)) === userId;
+}
+
 export async function recordSubscriptionPayment(
   client: SupabaseClient,
   input: RecordPaymentInput,
 ): Promise<{ inserted: boolean; planEndsAt: string }> {
   const paidAt = input.paidAt ?? new Date().toISOString();
-  const planEndsAtValue = planEndsAt(input.planType, Date.parse(paidAt));
+  // On an on-demand mandate a paid period is the mandate's (a month or a week), and our debit comes
+  // after the period ends (hours later in NPCI's peak hours), so access runs ACCESS_GRACE_MS past
+  // it; the ledger keeps the period itself, which on-demand-debits times the next debit by. Asked
+  // before anything is written: a failed read throws and the caller retries. PERIODIC mandates
+  // (null) are recorded exactly as before.
+  const mandate = input.mandate !== undefined
+    ? input.mandate
+    : input.status === "success"
+    ? await findOnDemandMandate(client, input.cashfreeSubscriptionId)
+    : null;
+  const planEndsAtValue = planEndsAt(input.planType, Date.parse(paidAt), mandate?.period ?? "month");
 
   const { error: insertError } = await client
     .from("subscription_payments")
@@ -227,7 +310,7 @@ export async function recordSubscriptionPayment(
       .from("profiles")
       .update({
         subscription_status: profileStatusForPlan(input.planType, input.status),
-        subscription_ends_at: planEndsAtValue,
+        subscription_ends_at: accessEndsAt(planEndsAtValue, mandate !== null),
         cashfree_subscription_id: input.cashfreeSubscriptionId,
       })
       .eq("id", input.userId);

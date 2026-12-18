@@ -93,7 +93,8 @@ will see: the global settings with the form's values on top, read with the app's
 - **It follows the field you are in.** Clicking a field opens the screen it changes, scrolls
   the phone to it and outlines that part in orange. A field that is blank and so hidden in
   the app (tagline, rating, media, social proof) shows a dashed "appears here" box while
-  focused. "UPI chooser label" switches the bottom bar to its no-UPI-app state.
+  focused. "UPI chooser label" is the line over the apps in the UPI sheet (the paywall has
+  no UPI app bar since 2026-12-17).
 - **All screens** shows the six phones side by side, all live. **Dark** shows the phone's
   dark theme. The slideshow moves every 2 s and the social-proof line every 3 s, as in the app.
 - **Same sizes, colours and font as the app.** Every size comes from the Flutter widgets in

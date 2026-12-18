@@ -1,11 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, visibleForTesting;
 import 'package:supabase/supabase.dart';
 
 import '../house/house_models.dart';
 import '../house/house_sample.dart';
+import '../models/app_language.dart';
 import '../models/attribution.dart';
+import '../models/my_plan.dart';
 import '../models/update_policy.dart';
 import 'backend_failure.dart';
 import 'onboarding_store.dart';
@@ -46,6 +49,11 @@ abstract class EvosBackend {
 
   Future<SignInResult> verifyOtp(String phoneE164, String code);
 
+  /// Signs in with the number alone, while the backend's
+  /// `login_otp_required` is off. Null when the server asks for a code
+  /// instead: the caller then uses [sendOtp] and [verifyOtp], as always.
+  Future<SignInResult?> signInWithNumber(String phoneE164);
+
   /// Never throws: the device is signed out whatever the server says.
   Future<void> signOut();
 
@@ -63,10 +71,20 @@ abstract class EvosBackend {
 
   Future<bool> hasActiveSubscription();
 
+  /// Which plan the signed-in user gets: the `my_plan` RPC. [installSource]
+  /// lets the server pick a per-source period. Throws a [BackendFailure];
+  /// the caller shows today's plan on any failure.
+  Future<MyPlan> fetchMyPlan(String? installSource);
+
   /// [installSource] (the saved Play `utm_source`, or null) lets the server
   /// pick a per-source plan and price. It is only a selector: the amount
-  /// charged is read on the server, never sent from here.
-  Future<SubscriptionSession> createSubscription(String? installSource);
+  /// charged is read on the server. [shown] is sent only when the paywall
+  /// showed an on-demand plan: the server then charges that period, or
+  /// refuses with [BackendError.planChanged] when its own answer has moved.
+  Future<SubscriptionSession> createSubscription(
+    String? installSource, {
+    PlanShown? shown,
+  });
 
   /// True once Cashfree reports the mandate authorised.
   Future<bool> verifySubscription(String subscriptionId);
@@ -97,17 +115,24 @@ abstract class EvosBackend {
   /// The signed-in user's plots, newest first.
   Future<List<HouseSession>> houseSessions();
 
-  /// The floor plan of a new plot ([form]), or of an existing one that so far
-  /// only had its cost worked out ([sessionId]). Uses one of the day's plans.
-  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form});
+  /// The floor plan of a new plot ([form], with its choices), or of an
+  /// existing one that so far only had its cost worked out ([sessionId],
+  /// with [choices]). Uses one of the day's plans.
+  Future<HouseResult> makeNaksha({
+    String? sessionId,
+    HouseForm? form,
+    PlanChoices? choices,
+  });
 
-  /// The plan of a plot, changed as [changes] asks. Uses one of the day's
-  /// plans.
-  Future<HouseResult> changeNaksha(String sessionId, String changes);
+  /// The plan of a plot again: with new [choices], or, when [choices] is
+  /// null, the next design of the same ones ("another design"). Uses one of
+  /// the day's plans.
+  Future<HouseResult> changeNaksha(String sessionId, {PlanChoices? choices});
 
   /// The building cost of an existing plot ([sessionId]) or of a new one
   /// ([form]). Free of the daily limit.
   Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form});
+
 }
 
 /// The only file in the app that imports `supabase`.
@@ -121,7 +146,8 @@ abstract class EvosBackend {
 /// it is). The client asks [PhoneLogin] for the token of every request.
 class SupabaseEvosBackend implements EvosBackend {
   SupabaseEvosBackend(String url, String anonKey, OnboardingStore store)
-      : _loginFunctions = FunctionsClient(
+      : _store = store,
+        _loginFunctions = FunctionsClient(
           '$url/functions/v1',
           // No user token: phone-login is what hands them out. A second,
           // plain client, because the main one would ask [PhoneLogin] for a
@@ -153,6 +179,7 @@ class SupabaseEvosBackend implements EvosBackend {
     }
   }
 
+  final OnboardingStore _store;
   final FunctionsClient _loginFunctions;
   late final PhoneLogin _login;
   late final SupabaseClient _client;
@@ -179,6 +206,10 @@ class SupabaseEvosBackend implements EvosBackend {
   @override
   Future<SignInResult> verifyOtp(String phoneE164, String code) =>
       _guard(() => _login.verifyCode(phoneE164, code));
+
+  @override
+  Future<SignInResult?> signInWithNumber(String phoneE164) =>
+      _guard(() => _login.signInWithNumber(phoneE164));
 
   @override
   Future<void> signOut() => _login.signOut();
@@ -314,15 +345,37 @@ class SupabaseEvosBackend implements EvosBackend {
       });
 
   @override
-  Future<SubscriptionSession> createSubscription(String? installSource) =>
+  Future<MyPlan> fetchMyPlan(String? installSource) => _guard(() async {
+        await _ensureSession();
+        final Object? answer = await _client.rpc<Object?>(
+          'my_plan',
+          params: <String, Object?>{'p_install_source': _source(installSource)},
+        );
+        return MyPlan.fromJson(answer);
+      });
+
+  /// The install source as the server keys it, or null for none.
+  static String? _source(String? installSource) {
+    final String? source = installSource?.trim().toLowerCase();
+    // 'unknown' is the parser's word for an unattributed install.
+    return source != null && source.isNotEmpty && source != 'unknown'
+        ? source
+        : null;
+  }
+
+  @override
+  Future<SubscriptionSession> createSubscription(
+    String? installSource, {
+    PlanShown? shown,
+  }) =>
       _guard(() async {
         await _ensureSession();
-        final String? source = installSource?.trim().toLowerCase();
+        final String? source = _source(installSource);
         final FunctionResponse response = await _client.functions.invoke(
           'create-cashfree-subscription',
           body: <String, Object?>{
-            if (source != null && source.isNotEmpty && source != 'unknown')
-              'install_source': source,
+            'install_source': ?source,
+            ...?shown?.toJson(),
           },
         );
         final Object? data = response.data;
@@ -442,19 +495,24 @@ class SupabaseEvosBackend implements EvosBackend {
       });
 
   @override
-  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form}) =>
+  Future<HouseResult> makeNaksha({
+    String? sessionId,
+    HouseForm? form,
+    PlanChoices? choices,
+  }) =>
       _house(<String, Object?>{
         'action': 'naksha',
         'session_id': ?sessionId,
         if (sessionId == null) 'inputs': form?.toJson(),
+        'choices': (choices ?? form?.choices ?? const PlanChoices()).toJson(),
       });
 
   @override
-  Future<HouseResult> changeNaksha(String sessionId, String changes) =>
+  Future<HouseResult> changeNaksha(String sessionId, {PlanChoices? choices}) =>
       _house(<String, Object?>{
         'action': 'regenerate',
         'session_id': sessionId,
-        'changes': changes,
+        if (choices == null) 'another': true else 'choices': choices.toJson(),
       });
 
   @override
@@ -471,8 +529,16 @@ class SupabaseEvosBackend implements EvosBackend {
         () async {
           await _ensureSession();
           try {
-            final FunctionResponse response = await _client.functions
-                .invoke('house-generate', body: body);
+            final FunctionResponse response = await _client.functions.invoke(
+              'house-generate',
+              body: <String, Object?>{
+                ...body,
+                // For the AI, so what it writes back (a change it could not
+                // make) is in the user's language. The server may ignore it.
+                'language':
+                    _store.appLanguage ?? AppLanguage.fallback.code,
+              },
+            );
             final HouseResult? result = HouseResult.fromJson(response.data);
             if (result == null) throw const BackendFailure(BackendError.server);
             return result;
@@ -508,8 +574,22 @@ class SupabaseEvosBackend implements EvosBackend {
       rethrow;
     } catch (error) {
       if (kDebugMode) debugPrint('[evos] Backend call failed: $error');
-      throw BackendFailure(_classify(error), code: _serverCode(error));
+      throw failureFor(error);
     }
+  }
+
+  /// What a failed Supabase call means to the app. A 409 is `plan_changed`
+  /// only when the server says so; any other 409 is "already subscribed".
+  @visibleForTesting
+  static BackendFailure failureFor(Object error) {
+    final BackendError kind = _classify(error);
+    return BackendFailure(
+      kind,
+      // The server names it under `error`, not `code`.
+      code: kind == BackendError.planChanged
+          ? 'plan_changed'
+          : _serverCode(error),
+    );
   }
 
   /// The `code` an edge function put in its error body, if it is a plain
@@ -524,7 +604,12 @@ class SupabaseEvosBackend implements EvosBackend {
   /// Sign-in failures never get here: [PhoneLogin] names its own.
   static BackendError _classify(Object error) {
     if (error is FunctionException) {
-      if (error.status == 409) return BackendError.alreadySubscribed;
+      if (error.status == 409) {
+        final Object? details = error.details;
+        return details is Map && details['error'] == 'plan_changed'
+            ? BackendError.planChanged
+            : BackendError.alreadySubscribed;
+      }
       if (error.status == 401) return BackendError.signedOut;
       return BackendError.server;
     }
@@ -573,6 +658,11 @@ class UnconfiguredEvosBackend implements EvosBackend {
     return const SignInResult(userId: 'debug-user', isNewUser: false);
   }
 
+  /// Always asks for the code: test mode keeps the code screen and
+  /// [debugCode], so the end-to-end flows stay valid.
+  @override
+  Future<SignInResult?> signInWithNumber(String phoneE164) async => null;
+
   @override
   Future<void> signOut() => _store.clearSession();
 
@@ -587,8 +677,16 @@ class UnconfiguredEvosBackend implements EvosBackend {
   @override
   Future<bool> hasActiveSubscription() async => throw _failure;
 
+  /// Test mode shows today's plan, which the simulated payment then takes.
   @override
-  Future<SubscriptionSession> createSubscription(String? installSource) async =>
+  Future<MyPlan> fetchMyPlan(String? installSource) async =>
+      const MyPlan.legacy();
+
+  @override
+  Future<SubscriptionSession> createSubscription(
+    String? installSource, {
+    PlanShown? shown,
+  }) async =>
       throw _failure;
 
   @override
@@ -619,18 +717,25 @@ class UnconfiguredEvosBackend implements EvosBackend {
       kDebugMode ? _houses.sessions : throw _failure;
 
   @override
-  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form}) async =>
+  Future<HouseResult> makeNaksha({
+    String? sessionId,
+    HouseForm? form,
+    PlanChoices? choices,
+  }) async =>
       kDebugMode
-          ? _houses.makeNaksha(sessionId: sessionId, form: form)
+          ? _houses.makeNaksha(sessionId: sessionId, form: form, choices: choices)
           : throw _failure;
 
   @override
-  Future<HouseResult> changeNaksha(String sessionId, String changes) async =>
-      kDebugMode ? _houses.changeNaksha(sessionId, changes) : throw _failure;
+  Future<HouseResult> changeNaksha(String sessionId, {PlanChoices? choices}) async =>
+      kDebugMode
+          ? _houses.changeNaksha(sessionId, choices: choices)
+          : throw _failure;
 
   @override
   Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form}) async =>
       kDebugMode
           ? _houses.makeKharcha(sessionId: sessionId, form: form)
           : throw _failure;
+
 }

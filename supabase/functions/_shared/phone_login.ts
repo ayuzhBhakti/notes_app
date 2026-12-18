@@ -180,7 +180,7 @@ export function decideSend(stats: SendStats, hourlyCap: number, now: number): Se
 
 // ---------------------------------------------------------------- the switch and test numbers
 
-type ConfigReader = (key: string) => string;
+export type ConfigReader = (key: string) => string;
 
 function phoneList(value: string): string[] {
   return value.split(",").map((entry) => normalizePhone(entry)).filter((p): p is string => p !== null);
@@ -229,7 +229,8 @@ export function hourlyCap(config: ConfigReader): number {
 
 // ---------------------------------------------------------------- tokens
 
-export type LoginMethod = "otp" | "test" | "exchange";
+/** "number": signed in with the number alone, while login_otp_required is off (phone_login_number.ts). */
+export type LoginMethod = "otp" | "test" | "exchange" | "number";
 
 export interface MintInput {
   secret: string;

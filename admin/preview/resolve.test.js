@@ -1,14 +1,19 @@
-// Run: deno test admin/preview/resolve.test.js
+// Run: deno test --allow-read admin/preview/resolve.test.js
+// (--allow-read lets the last test compare app_texts.js with lib/l10n.)
 // The preview must read settings exactly as the app's RemoteConfig.fromRows
 // (lib/models/remote_config.dart) does, or the owner is shown a screen the
 // phone will never draw. Each test pins one of those rules.
 
 import { assertEquals } from "jsr:@std/assert@1";
+import { APP_TEXTS, ARB_FILES } from "./app_texts.js";
 import {
   formatRupees,
+  LANGUAGES,
+  localizeRows,
   iconFor,
   mergeRows,
   parseColor,
+  planFor,
   previewCardSize,
   resolveConfig,
   starIcons,
@@ -18,9 +23,9 @@ Deno.test("no rows gives the app's own defaults", () => {
   const c = resolveConfig({});
   assertEquals(c.appName, "Ghar AI");
   assertEquals(c.logoUrl, null);
-  assertEquals(c.seedColor, "#6D28D9");
-  assertEquals(c.paywallTitlePrefix, "1-Day");
-  assertEquals(c.paywallTitleSuffix, "Trial");
+  assertEquals(c.seedColor, "#4A2BC2");
+  assertEquals(c.paywallTitlePrefix, "Unlock Ghar AI");
+  assertEquals(c.paywallTitleSuffix, "");
   assertEquals(c.badgeText, "");
   assertEquals(c.features, [
     "House floor plan", "Cost estimate", "Save and share", "Cancel anytime",
@@ -29,19 +34,21 @@ Deno.test("no rows gives the app's own defaults", () => {
   assertEquals(resolveConfig({ paywall_features: "Alpha" }).featureIcons, [""]);
   assertEquals(c.showStrikePrice, false);
   assertEquals(c.accentColor, null);
-  assertEquals(c.ctaText, "Try Now");
+  assertEquals(c.ctaText, "Pay Now {trial}");
+  assertEquals(c.ctaLabel, "Pay Now ₹3");
   assertEquals(c.upiSelectText, "Select UPI App");
   assertEquals(c.upiSheetTitle, "Pay with UPI AutoPay");
   assertEquals(c.loginSlides, []);
+  assertEquals(c.loginOtpRequired, true);
   assertEquals(c.webUrl, null);
   assertEquals(c.videoAspectRatio, 1);
   assertEquals(
     c.autoPayStatement,
-    "₹3 today for the first 24 hours, then ₹299 every month by UPI AutoPay. Cancel any time in your UPI app.",
+    "then ₹299/month by UPI AutoPay · Cancel anytime",
   );
 });
 
-Deno.test("text() keys fall back on blank, optional() keys keep blank", () => {
+Deno.test("blank texts fall back, a blank heading is the app's own", () => {
   const c = resolveConfig({
     app_name: "  ",
     paywall_cta_text: "",
@@ -49,9 +56,25 @@ Deno.test("text() keys fall back on blank, optional() keys keep blank", () => {
     paywall_title_suffix: " ",
   });
   assertEquals(c.appName, "Ghar AI");
-  assertEquals(c.ctaText, "Try Now");
-  assertEquals(c.paywallTitlePrefix, "");
+  assertEquals(c.ctaText, "Pay Now {trial}");
+  assertEquals(c.paywallTitlePrefix, "Unlock Ghar AI");
   assertEquals(c.paywallTitleSuffix, "");
+});
+
+Deno.test("the backend's heading replaces the app's once a part has text", () => {
+  const c = resolveConfig({ app_name: "Zed", paywall_title_prefix: "1-Day", paywall_title_suffix: "Trial" });
+  assertEquals([c.paywallTitlePrefix, c.paywallTitleSuffix], ["1-Day", "Trial"]);
+  const one = resolveConfig({ paywall_title_prefix: "", paywall_title_suffix: "Trial" });
+  assertEquals([one.paywallTitlePrefix, one.paywallTitleSuffix], ["", "Trial"]);
+  assertEquals(resolveConfig({ app_name: "Zed" }).paywallTitlePrefix, "Unlock Zed");
+});
+
+Deno.test("the button's {trial} is the shown plan's trial price", () => {
+  const c = resolveConfig(
+    { paywall_cta_text: "Start for {trial}" },
+    { plan: { period: "week", trialAmount: 1, recurringAmount: 99 } },
+  );
+  assertEquals(c.ctaLabel, "Start for ₹1");
 });
 
 Deno.test("a set badge replaces the trial price in the pill", () => {
@@ -183,4 +206,123 @@ Deno.test("iconFor: inherited object names are not icons", () => {
   assertEquals(iconFor("constructor", "check"), { symbol: "check" });
   assertEquals(iconFor("__proto__", "check"), { symbol: "check" });
   assertEquals(iconFor("toString", "check"), { symbol: "check" });
+});
+
+Deno.test("the app's own words follow the language", () => {
+  const c = resolveConfig({}, { language: "hi" });
+  assertEquals(c.ctaText, APP_TEXTS.hi.ctaText);
+  assertEquals(c.features, [...APP_TEXTS.hi.features]);
+  assertEquals(c.paywallTitlePrefix, APP_TEXTS.hi.paywallTitle.replaceAll("{app}", "Ghar AI"));
+  assertEquals(c.ctaLabel, APP_TEXTS.hi.ctaText.replaceAll("{trial}", "₹3"));
+  assertEquals(
+    c.autoPayStatement,
+    APP_TEXTS.hi.autoPayMonth.replaceAll("{recurring}", "₹299"),
+  );
+  assertEquals(LANGUAGES, ["hi", "hinglish", "en", "mr", "te", "ta", "kn", "ml"]);
+});
+
+Deno.test("a filled language row wins; a blank one falls through", () => {
+  const rows = {
+    paywall_cta_text: "Try Now",
+    paywall_cta_text_mr: "आता वापरा",
+    paywall_cta_text_ta: "  ",
+  };
+  assertEquals(resolveConfig(rows, { language: "mr" }).ctaText, "आता वापरा");
+  assertEquals(resolveConfig(rows, { language: "ta" }).ctaText, "Try Now");
+  assertEquals(resolveConfig(rows, { language: "hi" }).ctaText, "Try Now");
+});
+
+Deno.test("only paywall rows and the slide titles are per language", () => {
+  const rows = localizeRows(
+    { app_name: "Ghar AI", app_name_hi: "घर", login_slide_titles_hi: "एक|दो" },
+    "hi",
+  );
+  assertEquals(rows.app_name, "Ghar AI");
+  assertEquals(rows.login_slide_titles, "एक|दो");
+});
+
+Deno.test("an on-demand weekly plan shows its own price and sentence", () => {
+  const plan = { period: "week", trialAmount: 3, recurringAmount: 99 };
+  const c = resolveConfig({ paywall_autopay_text: "{trial} now, {recurring} monthly." }, { plan });
+  assertEquals(c.planPeriod, "week");
+  assertEquals(c.recurringPriceLabel, "₹99");
+  // Never the monthly wording.
+  assertEquals(
+    c.autoPayStatement,
+    "then ₹99/week by UPI AutoPay · Cancel anytime",
+  );
+  const own = resolveConfig(
+    {
+      paywall_autopay_text_week: "{trial}, then {recurring} a week.",
+      paywall_autopay_text_week_hi: "{trial}, फिर {recurring} हर हफ़्ते।",
+    },
+    { language: "hi", plan },
+  );
+  assertEquals(own.autoPayStatement, "₹3, फिर ₹99 हर हफ़्ते।");
+});
+
+Deno.test("an on-demand monthly plan takes its own row, else the plain one", () => {
+  const plan = { period: "month", trialAmount: 3, recurringAmount: 249 };
+  const plain = { paywall_autopay_text: "{trial} now, {recurring} monthly." };
+  assertEquals(resolveConfig(plain, { plan }).autoPayStatement, "₹3 now, ₹249 monthly.");
+  assertEquals(
+    resolveConfig({ ...plain, paywall_autopay_text_month: "{recurring} after {trial}." }, { plan })
+      .autoPayStatement,
+    "₹249 after ₹3.",
+  );
+  // A legacy account ignores the month row, as in the app.
+  assertEquals(
+    resolveConfig({ ...plain, paywall_autopay_text_month: "unused" }).autoPayStatement,
+    "₹3 now, ₹299 monthly.",
+  );
+});
+
+Deno.test("app_texts.js holds exactly the app's ARB words", async () => {
+  const keys = {
+    paywallTitle: "paywallUnlock",
+    ctaText: "paywallPayNow",
+    upiSelectText: "paywallUpiSelect",
+    upiSheetTitle: "paywallUpiSheetTitle",
+    payingWith: "payingWith",
+    autoPayMonth: "autoPayMonth",
+    autoPayWeek: "autoPayWeek",
+  };
+  for (const [code, file] of Object.entries(ARB_FILES)) {
+    const arb = JSON.parse(
+      await Deno.readTextFile(new URL(`../../lib/l10n/${file}`, import.meta.url)),
+    );
+    for (const [js, key] of Object.entries(keys)) {
+      assertEquals(APP_TEXTS[code][js], arb[key], `${code} ${key}`);
+    }
+    assertEquals(
+      [...APP_TEXTS[code].features],
+      [arb.paywallFeaturePlan, arb.paywallFeatureCost, arb.paywallFeatureShare, arb.paywallFeatureCancel],
+      `${code} features`,
+    );
+    assertEquals(
+      [...APP_TEXTS[code].perks],
+      [arb.paywallPerkPlan, arb.paywallPerk3d, arb.paywallPerkPack],
+      `${code} perks`,
+    );
+  }
+});
+
+Deno.test("the plan a new user is offered, as my_plan prices it", () => {
+  assertEquals(planFor({}, "legacy"), null);
+  assertEquals(planFor({ weekly_amount: "99" }, "week"),
+    { period: "week", trialAmount: 3, recurringAmount: 99 });
+  // No usable weekly amount: offered as a month, never an unpriced week.
+  assertEquals(planFor({ weekly_amount: "", monthly_amount: "249" }, "week"),
+    { period: "month", trialAmount: 3, recurringAmount: 249 });
+  assertEquals(planFor({ cashfree_recurring_amount: "199" }, "month"),
+    { period: "month", trialAmount: 3, recurringAmount: 199 });
+});
+
+Deno.test("login_otp_required: only the word false turns the SMS code off, as RemoteConfig", () => {
+  for (const value of ["false", " FALSE ", "False"]) {
+    assertEquals(resolveConfig({ login_otp_required: value }).loginOtpRequired, false, value);
+  }
+  for (const value of ["true", "", "no", "0", "maybe"]) {
+    assertEquals(resolveConfig({ login_otp_required: value }).loginOtpRequired, true, value);
+  }
 });

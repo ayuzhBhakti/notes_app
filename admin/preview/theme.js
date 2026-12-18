@@ -63,8 +63,25 @@ function roughScheme(seed, dark) {
 /** Role -> CSS colour for this seed and brightness. */
 export function colorScheme(seed = DEFAULT_SEED, dark = false) {
   const key = `${seed}|${dark}|${mcu ? 1 : 0}`;
-  if (!cache.has(key)) cache.set(key, mcu ? exactScheme(seed, dark) : roughScheme(seed, dark));
+  if (!cache.has(key)) {
+    const base = mcu ? exactScheme(seed, dark) : roughScheme(seed, dark);
+    cache.set(key, dark ? base : { ...base, ...redesignLight(seed) });
+  }
   return cache.get(key);
+}
+
+// appColorScheme in lib/theme.dart (redesign, 2026-12-17): in light mode the
+// primary is the seed itself and the neutrals are the design's own.
+function redesignLight(seed) {
+  const tint = `color-mix(in srgb, ${seed} 10%, #fff)`;
+  return {
+    primary: seed, onPrimary: "#fff",
+    primaryContainer: tint, onPrimaryContainer: seed,
+    secondaryContainer: tint, onSecondaryContainer: seed,
+    surface: "#F7F5F1", onSurface: "#16131F", onSurfaceVariant: "#6B6577",
+    surfaceContainerLow: "#fff", surfaceContainerHigh: "#fff", surfaceContainerHighest: "#F1EEF3",
+    outlineVariant: "#E7E2EA", tertiary: "#8A5410",
+  };
 }
 
 // ThemeData.estimateBrightnessForColor: dark when (L + 0.05)^2 <= 0.15.

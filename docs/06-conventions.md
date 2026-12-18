@@ -12,9 +12,17 @@ These describe how the existing code is written. New code should match.
 
 ## Look
 
-- **Colours and type come from the theme.** The notes interface's theme is `buildNotesTheme` in [lib/theme.dart](../lib/theme.dart). Use `Theme.of(context)` colours and text styles; the only literal colours are the brand constants there (`kBrandViolet`, `kBrandDeepViolet`, `kBrandAmber`, `kBrandGradient`).
+- **Colours and type come from the theme.** The app's theme is `buildAppTheme` in [lib/theme.dart](../lib/theme.dart) (the redesign's tokens since 2026-12-17: `kApp*` colours, `kCardRadius`, `kButtonRadius`, `kButtonHeight`); the home uses it with `kAppPrimary`, `BrandShell` with the backend's `theme_color`. Use `Theme.of(context)` roles (`surface` is the paper background, `surfaceContainerLowest` white cards, `outlineVariant` the thin line, `tertiaryContainer` marigold). A few literal colours remain where the design fixes them (the ink pack card, the marigold Send and price underline, the green "we fill it in" line); keep new ones rare.
 - **A gradient's stops are opaque.** Fading a translucent colour into an opaque one blends the full-strength colour through the middle. Pre-mix with `Color.alphaBlend` instead, as the sign-in glow does.
 - **A tappable card merges its texts.** An `InkWell` or `ListTile` exposes all the text inside it as one accessibility node, so a Maestro flow cannot find the title alone. Wrap each text a flow selects on in `Semantics(container: true)`, full width so a swipe from it starts mid-card, as [note_tile.dart](../lib/widgets/note_tile.dart) does.
+
+## Languages
+
+- **Every user-facing string is in `lib/l10n/app_<lang>.arb`** (gen-l10n, `l10n.yaml`; English `app_en.arb` is the template), never inline: screens use `AppLocalizations.of(context)`, providers and context-free code `ref.watch(appStringsProvider)` or `lookupAppLocalizations(locale)`. A new key goes into all eight files with the same placeholders (`test/language_and_plan_test.dart` checks it); translations are listed for review in [TRANSLATIONS_REVIEW.md](TRANSLATIONS_REVIEW.md).
+- **Every placeholder is a `String`**, so a template can be built with literal placeholders (`l.autoPayMonth('{trial}', '{recurring}')`, `l.housePlansLeft('{n}')`) and filled later.
+- **Money words** (the AutoPay sentences, price labels, `errPlanChanged`) carry `MONEY` in their `@` description: a translation must keep both prices and say how often money is taken. `autoPayMonth`/`autoPayWeek` in `app_en.arb` must equal `RemoteConfig.defaultAutoPayText`/`defaultAutoPayTextWeekly`, and `admin/preview/app_texts.js` holds a copy of the paywall words that `resolve.test.js` compares with the ARBs.
+- **Language codes** are `AppLanguage.code` (`hi`, `hinglish`, `en`, `mr`, `te`, `ta`, `kn`, `ml`): saved on the device, sent to analytics and the server, and the suffix of per-language backend rows. Never change one. Hinglish's Flutter locale is `hi_Latn`, with Material's own words in English (`appLocalizationsDelegates` in [app_locales.dart](../lib/utils/app_locales.dart)).
+- Widget tests run in English unless they say otherwise (`launch(language: ...)`); a test in Hindi finds the Back button by type, not by its English tooltip.
 
 ## Comments
 
@@ -66,7 +74,7 @@ Comments explain why, not what. The typical comment in this codebase records a d
 
 ## Dependencies
 
-Prefer a few lines of code over a new package. `intl` was left out on purpose in favour of [format.dart](../lib/utils/format.dart), deep links are read from the framework instead of through a plugin, and Mixpanel and the Facebook SDK are called from Kotlin instead of through two plugins. Adding a package needs a reason, recorded in the task log.
+Prefer a few lines of code over a new package. `intl` was left out on purpose in favour of [format.dart](../lib/utils/format.dart) until 2026-12-16, when gen-l10n needed it (with the SDK's `flutter_localizations`); it is still not used for formatting, deep links are read from the framework instead of through a plugin, and Mixpanel and the Facebook SDK are called from Kotlin instead of through two plugins. Adding a package needs a reason, recorded in the task log.
 
 ## Tests
 

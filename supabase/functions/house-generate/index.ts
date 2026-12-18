@@ -18,16 +18,13 @@
 // Everything but quota needs a live subscription, or a login test number (the review account):
 // 403 subscription_required.
 //
-// Settings, all private app_config rows: house_daily_limit (plans a user may make a day),
-// openrouter_api_key (blank: plans come from the built-in rules and change requests are refused),
-// openrouter_model (blank: the default). The rate card is the table house_rates.
+// Settings, a private app_config row: house_daily_limit (plans a user may make a day). The rate card
+// is the table house_rates. Plans are made by code only (_shared/house_plan_v2.ts): no AI, no key.
 //
 // Never logged: the pincode, what the user wrote, or the key.
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createServiceClient, getConfigValue, loadConfigMap } from "../_shared/app_config.ts";
-import type { AskAi } from "../_shared/house_ai.ts";
-import { DEFAULT_HOUSE_AI_MODEL, openRouterAsk } from "../_shared/house_ai_openrouter.ts";
 import { parseRates, type RateCard } from "../_shared/house_cost.ts";
 import { handleHouseRequest, type HouseStore, type StoredSession } from "../_shared/house_service.ts";
 import { isTestPhone } from "../_shared/phone_login.ts";
@@ -134,16 +131,11 @@ async function isSubscribed(client: SupabaseClient, userId: string): Promise<boo
   return isProfileAccessActive(data?.subscription_status, data?.subscription_ends_at);
 }
 
-function dailyLimit(value: string): number {
+function dailyLimit(value: string, fallback = DEFAULT_DAILY_LIMIT): number {
   const limit = Number(value);
-  return value !== "" && Number.isInteger(limit) && limit >= 0 ? limit : DEFAULT_DAILY_LIMIT;
+  return value !== "" && Number.isInteger(limit) && limit >= 0 ? limit : fallback;
 }
 
-/** The AI, when a key is set. */
-function aiFor(key: string, model: string): AskAi | null {
-  if (!key) return null;
-  return openRouterAsk(key, model || DEFAULT_HOUSE_AI_MODEL, (code) => log("ai_failed", { code }, "warn"));
-}
 
 /** Our own thrown messages, "<step> <code>" for the steps above, and nothing else. */
 const OWN_MESSAGE =
@@ -159,14 +151,14 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => null);
     const client = createServiceClient();
     const config = await loadConfigMap(client);
+    // A login test number (the store-review account) is never asked to pay, and cannot.
+    const hasAccess = async () =>
+      isTestPhone((key) => getConfigValue(config, key), user.phone) || await isSubscribed(client, user.id);
     const reply = await handleHouseRequest(
       {
         store: houseStore(client),
-        ask: aiFor(getConfigValue(config, "openrouter_api_key"), getConfigValue(config, "openrouter_model")),
         dailyLimit: dailyLimit(getConfigValue(config, "house_daily_limit")),
-        // A login test number (the store-review account) is never asked to pay, and cannot.
-        hasAccess: async () =>
-          isTestPhone((key) => getConfigValue(config, key), user.phone) || await isSubscribed(client, user.id),
+        hasAccess,
         log,
       },
       user.id,

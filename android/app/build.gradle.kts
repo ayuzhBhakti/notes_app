@@ -76,6 +76,8 @@ flutter {
 dependencies {
     // Used directly by MainActivity.kt to read the Play Store install referrer.
     implementation("com.android.installreferrer:installreferrer:2.2")
+    // SMS User Consent: fills in the sign-in code (smscode/SmsCodeChannel.kt).
+    implementation("com.google.android.gms:play-services-auth-api-phone:18.1.0")
     // Used directly by the analytics/ package, over a method channel, rather
     // than through two Flutter plugins. Keys: res/values/analytics_keys.xml.
     implementation("com.mixpanel.android:mixpanel-android:8.2.4")

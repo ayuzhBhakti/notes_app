@@ -1,4 +1,10 @@
-import { createServiceClient, loadAppConfig } from "../_shared/app_config.ts";
+import {
+  createServiceClient,
+  getConfigValue,
+  loadAppConfigWithMap,
+  loadSourcePeriod,
+  type ResolvedAppConfig,
+} from "../_shared/app_config.ts";
 import { authenticatedUser } from "../_shared/user_auth.ts";
 import {
   buildPlanDetails,
@@ -11,6 +17,8 @@ import {
   markProfilePendingMandate,
 } from "../_shared/subscription.ts";
 import { logPayment, logPaymentError } from "../_shared/logger.ts";
+import { checkoutCadence, onDemandPlanDetails, parseTestPhones } from "../_shared/on_demand.ts";
+import { matchesShownPlan, planNameFor, resolveUserPlan, type UserPlan } from "../_shared/plan_scheme.ts";
 
 const FN = "create-cashfree-subscription";
 
@@ -24,6 +32,14 @@ interface ProfileRow {
   phone: string | null;
   subscription_status: string | null;
   subscription_ends_at: string | null;
+  created_at: string | null;
+}
+
+/** The app's language, only for logs and the mandate's tags: short letters, digits, - and _. */
+function cleanLanguage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toLowerCase();
+  return /^[a-z0-9_-]{1,16}$/.test(trimmed) ? trimmed : null;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -72,7 +88,7 @@ Deno.serve(async (req) => {
       : null;
 
     const serviceClient = createServiceClient();
-    const config = await loadAppConfig(serviceClient, installSource);
+    const { config, map } = await loadAppConfigWithMap(serviceClient, installSource);
 
     logPayment(FN, "config_loaded", {
       installSource: installSource?.trim().toLowerCase() || "(none)",
@@ -92,7 +108,7 @@ Deno.serve(async (req) => {
 
     const { data: profile } = await serviceClient
       .from("profiles")
-      .select("phone, subscription_status, subscription_ends_at")
+      .select("phone, subscription_status, subscription_ends_at, created_at")
       .eq("id", user.id)
       .maybeSingle<ProfileRow>();
 
@@ -108,6 +124,49 @@ Deno.serve(async (req) => {
         status: profile?.subscription_status,
       }, "warn");
       return jsonResponse({ error: "Subscription already active" }, 409);
+    }
+
+    // An app version older than the plan switch sends no shown_period: it showed today's monthly
+    // price, so it gets today's PERIODIC mandate, whoever the user is (the guard in the plan, §3).
+    // A newer app must have shown exactly the server's plan (period and price), legacy or
+    // on-demand: otherwise nothing is created and the app redraws the paywall from my_plan.
+    const shownPeriod = requestBody?.shown_period;
+    if (shownPeriod !== undefined && shownPeriod !== null) {
+      const plan = resolveUserPlan({
+        config: (key) => getConfigValue(map, key),
+        sourcePeriod: await loadSourcePeriod(serviceClient, installSource),
+        createdAt: profile?.created_at ?? user.created_at ?? null,
+        phone: profile?.phone ?? user.phone ?? null,
+      });
+      logPayment(FN, "plan_resolved", {
+        userId: user.id,
+        scheme: plan.scheme,
+        period: plan.period,
+        recurringAmount: plan.recurring_amount,
+      });
+      if (!matchesShownPlan(plan, shownPeriod, requestBody?.shown_amount)) {
+        logPayment(FN, "plan_changed", {
+          userId: user.id,
+          scheme: plan.scheme,
+          shownPeriod: typeof shownPeriod === "string" ? shownPeriod.slice(0, 8) : typeof shownPeriod,
+          serverPeriod: plan.period,
+        }, "warn");
+        return jsonResponse({ error: "plan_changed" }, 409);
+      }
+      if (plan.scheme === "on_demand") {
+        return await createOnDemandMandate({
+          serviceClient,
+          config,
+          plan,
+          planName: planNameFor((key) => getConfigValue(map, key), plan.period, config.appName),
+          testPhones: parseTestPhones(getConfigValue(map, "on_demand_test_phones")),
+          userId: user.id,
+          email: user.email,
+          profilePhone: profile?.phone ?? null,
+          authPhone: user.phone ?? null,
+          language: cleanLanguage(requestBody?.language),
+        });
+      }
     }
 
     const phone = normalizeIndianPhone(profile?.phone ?? user.phone);
@@ -185,6 +244,121 @@ Deno.serve(async (req) => {
     return jsonResponse({ error: message, code: failureCode(message) }, 500);
   }
 });
+
+interface OnDemandCheckout {
+  serviceClient: ReturnType<typeof createServiceClient>;
+  config: ResolvedAppConfig;
+  plan: UserPlan;
+  planName: string;
+  testPhones: string[];
+  userId: string;
+  email: string | undefined;
+  profilePhone: string | null;
+  authPhone: string | null;
+  language: string | null;
+}
+
+/**
+ * An ON_DEMAND mandate (Clean Wire's checkout, made period-aware): the inline plan is capped at
+ * the period's price, which every debit asks for; there is no first charge time, since
+ * on-demand-debits sends each notice and debit itself. The mandate's period and price are written
+ * to on_demand_mandates before Cashfree is asked, so a mandate the job does not know can never
+ * exist, and they are never re-read from settings afterwards. Never cashfree_plan_id: that
+ * dashboard plan is PERIODIC.
+ */
+async function createOnDemandMandate(input: OnDemandCheckout): Promise<Response> {
+  const { serviceClient, config, plan, userId } = input;
+  const phone = normalizeIndianPhone(input.profilePhone ?? input.authPhone);
+  const customerEmail = input.email?.trim() || fallbackCustomerEmail(config, phone);
+  const subscriptionId = `ev_${userId.replace(/-/g, "").slice(0, 12)}_${Date.now()}`;
+  // The phone checkout writes to a profile it has to create is this same one, so the job, which
+  // reads the profile, sees the same test phone.
+  const cadence = checkoutCadence(input.profilePhone ?? input.authPhone, input.testPhones);
+  const planDetails = onDemandPlanDetails({
+    planName: input.planName,
+    amount: plan.recurring_amount,
+    period: plan.period,
+  });
+
+  const { error: markError } = await serviceClient
+    .from("on_demand_mandates")
+    .insert({
+      cashfree_subscription_id: subscriptionId,
+      user_id: userId,
+      cadence,
+      period: plan.period,
+      amount: plan.recurring_amount,
+      trial_amount: plan.trial_amount,
+    });
+  if (markError) throw new Error(`on_demand_mandates: ${markError.message}`);
+
+  logPayment(FN, "creating_cashfree_subscription", {
+    userId,
+    subscriptionId,
+    plan: "ON_DEMAND",
+    onDemand: true,
+    cadence,
+    period: plan.period,
+    recurringAmount: plan.recurring_amount,
+    authorizationAmount: plan.trial_amount,
+    language: input.language ?? "(none)",
+  });
+
+  const cashfree = await cashfreeRequest<CreateSubscriptionResponse>(
+    config,
+    "POST",
+    "/subscriptions",
+    {
+      subscription_id: subscriptionId,
+      customer_details: {
+        customer_name: `${config.appName} User`,
+        customer_email: customerEmail,
+        customer_phone: phone,
+      },
+      plan_details: planDetails,
+      authorization_details: {
+        authorization_amount: plan.trial_amount,
+        authorization_amount_refund: false,
+        payment_methods: ["upi"],
+      },
+      subscription_tags: {
+        user_id: userId,
+        app: "evos",
+        plan: "premium",
+        plan_period: plan.period,
+        ...(input.language ? { language: input.language } : {}),
+      },
+    },
+    crypto.randomUUID(),
+  );
+
+  logPayment(FN, "cashfree_subscription_created", {
+    userId,
+    subscriptionId: cashfree.subscription_id,
+    cashfreeStatus: cashfree.subscription_status ?? "unknown",
+    hasSessionId: !!cashfree.subscription_session_id,
+    onDemand: true,
+  });
+
+  await markProfilePendingMandate(
+    serviceClient,
+    userId,
+    cashfree.subscription_id,
+    input.profilePhone ?? input.authPhone ?? null,
+  );
+
+  logPayment(FN, "profile_marked_pending", { userId, subscriptionId: cashfree.subscription_id });
+
+  return jsonResponse({
+    subscription_id: cashfree.subscription_id,
+    subscription_session_id: cashfree.subscription_session_id,
+    environment: config.cashfreeEnvironment,
+    authorization_amount: plan.trial_amount,
+    recurring_amount: plan.recurring_amount,
+    period: plan.period,
+    scheme: plan.scheme,
+  });
+}
 
 /**
  * A short, stable name for why the subscription could not be created. The app shows it under

@@ -1,0 +1,187 @@
+// Tests for the plan a user is offered (scheme, period, prices). The SQL twin, public.my_plan, is
+// checked against the same cases by supabase/tests/my_plan.sql.
+// Run with: deno test supabase/functions/_shared/plan_scheme.test.ts
+
+import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import {
+  asPeriod,
+  matchesShownPlan,
+  parseAmount,
+  parseCutoff,
+  planNameFor,
+  resolveUserPlan,
+} from "./plan_scheme.ts";
+
+function reader(rows: Record<string, string>): (key: string) => string {
+  return (key) => (rows[key] ?? "").trim();
+}
+
+const BASE = {
+  cashfree_trial_amount: "3",
+  cashfree_recurring_amount: "299",
+  monthly_amount: "299",
+  weekly_amount: "499",
+  plan_period: "month",
+  new_plan_users_since: "",
+  on_demand_test_phones: "",
+};
+
+const NEW_USER = "2026-12-20T10:00:00.000Z";
+const OLD_USER = "2026-12-01T10:00:00.000Z";
+
+Deno.test("parseAmount: positive plain numbers only", () => {
+  assertEquals(parseAmount("299"), 299);
+  assertEquals(parseAmount(" 299.50 "), 299.5);
+  // Rounded to paise, as numeric(10,2) stores it, so the mandate cap equals the stored amount.
+  assertEquals(parseAmount("299.999"), 300);
+  assertEquals(parseAmount("12.345"), 12.35);
+  assertEquals(parseAmount("0.004"), null);
+  assertEquals(parseAmount("0"), null);
+  assertEquals(parseAmount("-5"), null);
+  assertEquals(parseAmount("1e3"), null);
+  assertEquals(parseAmount("abc"), null);
+  assertEquals(parseAmount(""), null);
+  assertEquals(parseAmount(null), null);
+});
+
+Deno.test("asPeriod: month or week, anything else null", () => {
+  assertEquals(asPeriod("month"), "month");
+  assertEquals(asPeriod(" Week "), "week");
+  assertEquals(asPeriod("year"), null);
+  assertEquals(asPeriod(null), null);
+  assertEquals(asPeriod(7), null);
+});
+
+Deno.test("parseCutoff: ISO dates and times; no zone is UTC", () => {
+  assertEquals(parseCutoff("2026-12-20"), Date.parse("2026-12-20T00:00:00Z"));
+  assertEquals(parseCutoff("2026-12-20 10:00"), Date.parse("2026-12-20T10:00:00Z"));
+  assertEquals(parseCutoff("2026-12-20T10:00:00+05:30"), Date.parse("2026-12-20T04:30:00Z"));
+  assertEquals(parseCutoff("2026-12-20T10:00:00+0530"), Date.parse("2026-12-20T04:30:00Z"));
+  assertEquals(parseCutoff("2026-12-20T10:00:00.123Z"), Date.parse("2026-12-20T10:00:00.123Z"));
+  assertEquals(parseCutoff(""), null);
+  assertEquals(parseCutoff("tomorrow"), null);
+  assertEquals(parseCutoff("2026-13-01"), null);
+  assertEquals(parseCutoff("20/12/2026"), null);
+});
+
+Deno.test("a blank cut-off keeps everyone on the legacy plan at today's price", () => {
+  const plan = resolveUserPlan({ config: reader(BASE), sourcePeriod: null, createdAt: NEW_USER, phone: null });
+  assertEquals(plan, { scheme: "legacy", period: "month", trial_amount: 3, recurring_amount: 299 });
+});
+
+Deno.test("an account made before the cut-off stays legacy, even if plan_period is week", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-15T00:00:00Z", plan_period: "week" });
+  const plan = resolveUserPlan({ config, sourcePeriod: "week", createdAt: OLD_USER, phone: null });
+  assertEquals(plan.scheme, "legacy");
+  assertEquals(plan.period, "month");
+});
+
+Deno.test("an account made at or after the cut-off is on-demand at the period's price", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-20T10:00:00Z" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null }), {
+    scheme: "on_demand",
+    period: "month",
+    trial_amount: 3,
+    recurring_amount: 299,
+  });
+  const weekly = reader({ ...BASE, new_plan_users_since: "2026-12-20T10:00:00Z", plan_period: "week" });
+  assertEquals(resolveUserPlan({ config: weekly, sourcePeriod: null, createdAt: NEW_USER, phone: null }), {
+    scheme: "on_demand",
+    period: "week",
+    trial_amount: 3,
+    recurring_amount: 499,
+  });
+});
+
+Deno.test("legacy uses cashfree_recurring_amount (with the source's override already in the map)", () => {
+  const config = reader({ ...BASE, cashfree_recurring_amount: "199", monthly_amount: "399" });
+  const plan = resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null });
+  assertEquals(plan.recurring_amount, 199);
+});
+
+Deno.test("a source's plan_period wins over the global one for new users", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-01", plan_period: "month" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: "week", createdAt: NEW_USER, phone: null }).period, "week");
+  const weekly = reader({ ...BASE, new_plan_users_since: "2026-12-01", plan_period: "week" });
+  assertEquals(resolveUserPlan({ config: weekly, sourcePeriod: "month", createdAt: NEW_USER, phone: null }).period, "month");
+  assertEquals(resolveUserPlan({ config: weekly, sourcePeriod: "junk", createdAt: NEW_USER, phone: null }).period, "week");
+});
+
+Deno.test("week without a usable weekly_amount falls back to month, never an unpriced week", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-01", plan_period: "week", weekly_amount: "" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null }), {
+    scheme: "on_demand",
+    period: "month",
+    trial_amount: 3,
+    recurring_amount: 299,
+  });
+});
+
+Deno.test("month without a usable monthly_amount uses cashfree_recurring_amount", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-01", monthly_amount: "x", cashfree_recurring_amount: "249" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null }).recurring_amount, 249);
+});
+
+Deno.test("a bad global plan_period means month", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-01", plan_period: "daily" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null }).period, "month");
+});
+
+Deno.test("a test phone is on-demand whatever the cut-off or account age", () => {
+  const config = reader({ ...BASE, on_demand_test_phones: "9818599939, +91 98185 99930" });
+  const plan = resolveUserPlan({ config, sourcePeriod: null, createdAt: OLD_USER, phone: "919818599930" });
+  assertEquals(plan.scheme, "on_demand");
+  const other = resolveUserPlan({ config, sourcePeriod: null, createdAt: OLD_USER, phone: "919999999999" });
+  assertEquals(other.scheme, "legacy");
+});
+
+Deno.test("no sign-up time: legacy, unless a test phone", () => {
+  const config = reader({ ...BASE, new_plan_users_since: "2026-12-01" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: null, phone: null }).scheme, "legacy");
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: "garbage", phone: null }).scheme, "legacy");
+});
+
+Deno.test("trial falls back to 3 and the legacy price to 299 when the rows are unusable", () => {
+  const config = reader({ cashfree_trial_amount: "", cashfree_recurring_amount: "0" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: null, phone: null }), {
+    scheme: "legacy",
+    period: "month",
+    trial_amount: 3,
+    recurring_amount: 299,
+  });
+});
+
+Deno.test("matchesShownPlan: the period and amount the app showed must be the server's", () => {
+  const plan = { scheme: "on_demand" as const, period: "week" as const, trial_amount: 3, recurring_amount: 499 };
+  assertEquals(matchesShownPlan(plan, "week", 499), true);
+  assertEquals(matchesShownPlan(plan, "week", "499"), true);
+  assertEquals(matchesShownPlan(plan, "week", 499.0001), true);
+  assertEquals(matchesShownPlan(plan, "month", 499), false);
+  assertEquals(matchesShownPlan(plan, "week", 299), false);
+  assertEquals(matchesShownPlan(plan, "week", null), false);
+  assertEquals(matchesShownPlan(plan, "", 499), false);
+});
+
+Deno.test("planNameFor: the period's row, else '<app> Monthly' / '<app> Weekly'", () => {
+  assertEquals(planNameFor(reader({ plan_name_week: "Ghar AI Weekly" }), "week", "Ghar AI"), "Ghar AI Weekly");
+  assertEquals(planNameFor(reader({}), "week", "Ghar AI"), "Ghar AI Weekly");
+  assertEquals(planNameFor(reader({}), "month", "Ghar AI"), "Ghar AI Monthly");
+});
+
+Deno.test("monthly_amount blank (the seeded value): on-demand month uses cashfree_recurring_amount, source override included", () => {
+  // The map already carries the source's cashfree_recurring_amount (applySourcePricing).
+  const config = reader({ ...BASE, monthly_amount: "", new_plan_users_since: "2026-12-01", cashfree_recurring_amount: "149" });
+  assertEquals(resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null }), {
+    scheme: "on_demand",
+    period: "month",
+    trial_amount: 3,
+    recurring_amount: 149,
+  });
+});
+
+Deno.test("matchesShownPlan on a legacy plan: only month at the legacy price", () => {
+  const legacy = { scheme: "legacy" as const, period: "month" as const, trial_amount: 3, recurring_amount: 299 };
+  assertEquals(matchesShownPlan(legacy, "month", 299), true);
+  assertEquals(matchesShownPlan(legacy, "week", 499), false);
+  assertEquals(matchesShownPlan(legacy, "month", 199), false);
+});

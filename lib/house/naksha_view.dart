@@ -7,6 +7,62 @@ import 'package:flutter/material.dart';
 import 'house_models.dart';
 import 'house_strings.dart';
 
+/// The smallest room-name size worth drawing.
+const double kMinRoomLabelFontSize = 5.5;
+
+/// The width of [name]'s widest word at [fontSize], as room names are drawn.
+double _widestWord(String name, double fontSize) {
+  double widest = 0;
+  for (final String word in name.split(RegExp(r'\s+'))) {
+    if (word.isEmpty) continue;
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: word,
+        style: TextStyle(fontSize: fontSize, fontWeight: FontWeight.w600),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    widest = math.max(widest, painter.width);
+    painter.dispose();
+  }
+  return widest;
+}
+
+/// Whether every word of [name] fits on a line of [maxWidth] at [fontSize].
+/// When it does not, a room's name is left out rather than broken inside a
+/// word (the 3D view's narrow rooms, 2026-12-17).
+bool roomLabelWordsFit(
+  String name, {
+  required double fontSize,
+  required double maxWidth,
+}) =>
+    _widestWord(name, fontSize) <= maxWidth;
+
+/// The font size for a room's name: [base], made smaller until its longest
+/// word fits on one line in [maxWidth], so a long word (Tamil, Malayalam,
+/// Telugu, Kannada names are long) wraps between words, never inside one.
+double roomLabelFontSize(
+  String name, {
+  required double base,
+  required double maxWidth,
+}) {
+  final double widest = _widestWord(name, base);
+  if (widest <= maxWidth || widest == 0) return base;
+  // Text width scales with the font size; floor() keeps a hair of margin.
+  final double fitted = (base * maxWidth / widest * 10).floor() / 10;
+  return math.max(kMinRoomLabelFontSize, fitted);
+}
+
+/// 12' for a whole number of feet, 12'6" for a half: how the plan drawing
+/// and the house pack write a length.
+String feetLabel(double value) {
+  final int whole = value.floor();
+  final int inches = ((value - whole) * 12).round();
+  if (inches == 0) return "$whole'";
+  if (inches == 12) return "${whole + 1}'";
+  return "$whole'$inches\"";
+}
+
 /// One floor of a plan, drawn to scale: walls, doors, each room's name and
 /// size, the plot's two measurements, and the road along the bottom.
 ///
@@ -68,7 +124,7 @@ class NakshaPainter extends CustomPainter {
   static const double _compactMarginShare = 0.04;
 
   /// A door's opening, in feet.
-  static const double _doorFt = 3;
+  static const double _doorFt = kDoorWidthFt;
 
   /// The paper's shape for [naksha]: the plot's, plus the margins.
   static double aspectRatio(Naksha naksha, {bool compact = false}) {
@@ -214,8 +270,12 @@ class NakshaPainter extends CustomPainter {
   }
 
   void _paintLabel(Canvas canvas, PlanRoom room, Rect area) {
-    final double fontSize = (math.min(area.width, area.height) / 5).clamp(6, 13);
-    final String size = '${_feet(room.width)} × ${_feet(room.depth)}';
+    final double fontSize = roomLabelFontSize(
+      strings.roomName(room),
+      base: (math.min(area.width, area.height) / 5).clamp(6, 13),
+      maxWidth: math.max(0, area.width - 4),
+    );
+    final String size = '${feetLabel(room.width)} × ${feetLabel(room.depth)}';
     final TextPainter text = TextPainter(
       text: TextSpan(
         style: TextStyle(color: _ink, fontSize: fontSize, height: 1.25),
@@ -270,7 +330,7 @@ class NakshaPainter extends CustomPainter {
     final double plotWidth = naksha.widthFt * scale;
     final double plotDepth = naksha.lengthFt * scale;
 
-    final TextPainter width = words(_feet(naksha.widthFt));
+    final TextPainter width = words(feetLabel(naksha.widthFt));
     width
       ..paint(
         canvas,
@@ -281,7 +341,7 @@ class NakshaPainter extends CustomPainter {
       )
       ..dispose();
 
-    final TextPainter depth = words(_feet(naksha.lengthFt));
+    final TextPainter depth = words(feetLabel(naksha.lengthFt));
     canvas
       ..save()
       ..translate(origin.dx - margin / 2, origin.dy + plotDepth / 2)
@@ -303,14 +363,6 @@ class NakshaPainter extends CustomPainter {
       ..dispose();
   }
 
-  /// 12' for a whole number of feet, 12'6" for a half.
-  static String _feet(double value) {
-    final int whole = value.floor();
-    final int inches = ((value - whole) * 12).round();
-    if (inches == 0) return "$whole'";
-    if (inches == 12) return "${whole + 1}'";
-    return "$whole'$inches\"";
-  }
 
   @override
   bool shouldRepaint(NakshaPainter oldDelegate) =>

@@ -3,16 +3,22 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../models/my_plan.dart';
 import 'evos_backend.dart';
 
 /// A UPI app installed on this phone that can approve an AutoPay mandate.
 class UpiApp {
-  const UpiApp({required this.packageName, required this.name});
+  const UpiApp({required this.packageName, required this.name, this.icon});
 
   final String packageName;
 
   /// Shown to the user, and sent to analytics. Never the package name.
   final String name;
+
+  /// The app's launcher icon as PNG bytes, drawn by Android
+  /// (`UpiAppIcons.kt`); null when it could not be drawn, and the paywall
+  /// shows the name's first letter instead. Never sent anywhere.
+  final Uint8List? icon;
 }
 
 /// The user backed out of the UPI app, or left the processing screen. Never
@@ -67,14 +73,16 @@ abstract class PaymentGateway {
   /// In the order they should be offered; the first is preselected.
   Future<List<UpiApp>> upiApps();
 
-  /// One tap on Try Now. Completes once the server has confirmed the mandate;
+  /// One tap on Pay Now. Completes once the server has confirmed the mandate;
   /// throws [PaymentCanceled] if the user backs out or calls [leave], and
   /// [PaymentFailure] or [BackendFailure] otherwise. [onStage] reports what
   /// the processing screen should say. Never waits more than a few seconds for
-  /// the server, so the screen cannot stay stuck.
+  /// the server, so the screen cannot stay stuck. [shown] is the on-demand
+  /// plan the paywall showed, or null for today's plan (see [PlanShown]).
   Future<void> subscribe(
     UpiApp app, {
     void Function(CheckoutStage stage)? onStage,
+    PlanShown? shown,
   });
 
   /// Back on the processing screen: [subscribe] stops waiting and throws
@@ -110,6 +118,7 @@ class SimulatedPaymentGateway implements PaymentGateway {
   Future<void> subscribe(
     UpiApp app, {
     void Function(CheckoutStage stage)? onStage,
+    PlanShown? shown,
   }) async {
     onStage?.call(CheckoutStage.preparing);
     await Future<void>.delayed(delay ~/ 2);
@@ -198,11 +207,22 @@ class MethodChannelPaymentsPlatform implements PaymentsPlatform {
           UpiApp(
             packageName: app['package']! as String,
             name: app['name']! as String,
+            icon: _iconBytes(app['icon']),
           ),
       ];
     } on MissingPluginException {
       return const <UpiApp>[];
+    } on PlatformException {
+      // The phone could not be asked: the sheet then says what to install.
+      return const <UpiApp>[];
     }
+  }
+
+  /// A byte array from Kotlin arrives as a Uint8List; anything else, or an
+  /// empty one, is no icon.
+  static Uint8List? _iconBytes(Object? value) {
+    if (value is Uint8List && value.isNotEmpty) return value;
+    return null;
   }
 
   @override
@@ -274,7 +294,7 @@ class CashfreePaymentGateway implements PaymentGateway {
   final Duration backgroundInterval;
   final Duration callbackGrace;
 
-  /// Each Try Now is a new attempt with its own subscription id; answers about
+  /// Each Pay Now is a new attempt with its own subscription id; answers about
   /// any other id are ignored.
   String? _lastSubscriptionId;
   int _attempt = 0;
@@ -296,6 +316,7 @@ class CashfreePaymentGateway implements PaymentGateway {
   Future<void> subscribe(
     UpiApp app, {
     void Function(CheckoutStage stage)? onStage,
+    PlanShown? shown,
   }) async {
     final int attempt = ++_attempt;
     _lastSubscriptionId = null;
@@ -325,7 +346,9 @@ class CashfreePaymentGateway implements PaymentGateway {
     final SubscriptionSession session;
     try {
       session = await unlessLeft(
-        _backend.createSubscription(_installSource).timeout(holdLimit),
+        _backend
+            .createSubscription(_installSource, shown: shown)
+            .timeout(holdLimit),
       );
     } on TimeoutException {
       throw const PaymentFailure(PaymentError.slowNetwork);
@@ -359,7 +382,7 @@ class CashfreePaymentGateway implements PaymentGateway {
 
     // Cashfree normally calls back when the user returns from the UPI app. If
     // it does not within the grace after the app comes back, confirm anyway,
-    // so Try Now can never stay stuck.
+    // so Pay Now can never stay stuck.
     final CashfreeResult? result =
         await unlessLeft(Future.any(<Future<CashfreeResult?>>[
       callback,

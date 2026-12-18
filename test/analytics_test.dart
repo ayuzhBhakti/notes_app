@@ -99,6 +99,7 @@ void main() {
         amount: 1499,
         currency: 'INR',
         simulated: true,
+        planPeriod: 'month',
       );
 
       expect(recorder.events, <String>['Subscription Succeeded']);
@@ -113,6 +114,7 @@ void main() {
         amount: 1499,
         currency: 'INR',
         simulated: false,
+        planPeriod: 'month',
       );
 
       expect(recorder.otherMethods, <String>['metaStartTrial']);
@@ -135,6 +137,7 @@ void main() {
         amount: 3,
         currency: 'INR',
         simulated: false,
+        planPeriod: 'month',
       );
 
       expect(recorder.firebaseEvents, <String>[
@@ -145,6 +148,7 @@ void main() {
         'currency': 'INR',
         'value': 3.0,
         'plan_id': 'monthly',
+        'plan_period': 'month',
       });
       expect(recorder.firebaseEvents, isNot(contains('purchase')));
     });
@@ -156,6 +160,7 @@ void main() {
         amount: 3,
         currency: 'INR',
         simulated: true,
+        planPeriod: 'month',
       );
       expect(recorder.firebaseEvents, <String>['subscription_succeeded']);
       expect(
@@ -171,6 +176,8 @@ void main() {
         amount: 3,
         currency: 'INR',
         upiApp: 'PhonePe',
+        planPeriod: 'week',
+        language: 'hi',
       );
       expect(recorder.firebaseEvents, <String>[
         'checkout_started',
@@ -180,6 +187,31 @@ void main() {
         'currency': 'INR',
         'value': 3.0,
         'plan_id': 'monthly',
+        'plan_period': 'week',
+      });
+      expect(recorder.properties('Checkout Started'), <String, Object?>{
+        'plan_id': 'monthly',
+        'upi_app': 'PhonePe',
+        'plan_period': 'week',
+        'language': 'hi',
+      });
+    });
+
+    test('a language choice says which language and from where', () {
+      final Recorder recorder = Recorder();
+      Analytics(recorder).languageSelected('mr', from: 'onboarding');
+      expect(recorder.events, <String>['Language Selected']);
+      expect(recorder.properties('Language Selected'), <String, Object?>{
+        'language': 'mr',
+        'from': 'onboarding',
+      });
+    });
+
+    test('the paywall view carries the language', () {
+      final Recorder recorder = Recorder();
+      Analytics(recorder).paywallViewed(language: 'ta');
+      expect(recorder.properties('Paywall Viewed'), <String, Object?>{
+        'language': 'ta',
       });
     });
 
@@ -201,7 +233,7 @@ void main() {
     test('every Mixpanel event has its Firebase copy', () {
       final Recorder recorder = Recorder();
       final Analytics analytics = Analytics(recorder)
-        ..paywallViewed()
+        ..paywallViewed(language: 'en')
         ..houseMade('naksha', <String, Object>{'rooms': 6, 'ai': true})
         ..appUpdateAnswered('forced', false);
       expect(analytics, isNotNull);
@@ -324,6 +356,11 @@ void main() {
       expect(h.recorder.properties('Checkout Started'), <String, Object?>{
         'plan_id': 'monthly',
         'upi_app': 'PhonePe',
+        'plan_period': 'month',
+        'language': 'en',
+      });
+      expect(h.recorder.properties('Paywall Viewed'), <String, Object?>{
+        'language': 'en',
       });
       // What was authorised today: the trial price, not the monthly one.
       expect(h.recorder.properties('Subscription Succeeded'), <String, Object?>{
@@ -331,6 +368,7 @@ void main() {
         'amount': 3.0,
         'currency': 'INR',
         'simulated': false,
+        'plan_period': 'month',
       });
       expect(h.recorder.otherMethods, <String>[
         'identify',
@@ -375,6 +413,7 @@ void main() {
         'amount': 5.0,
         'currency': 'INR',
         'simulated': false,
+        'plan_period': 'month',
       });
     });
 
@@ -415,6 +454,7 @@ void main() {
 
       expect(h.recorder.properties('OTP Verify Failed'), <String, Object?>{
         'reason': 'wrongCode',
+        'method': 'otp',
       });
       expect(h.recorder.events, isNot(contains('OTP Verified')));
 
@@ -434,16 +474,21 @@ void main() {
     });
 
     testWidgets('choosing a UPI app is reported by its name', (tester) async {
-      final Harness h = await launch(tester, coldStartLink: onboardingLink);
+      final Harness h = await launch(
+        tester,
+        coldStartLink: onboardingLink,
+        gateway: FakeGateway(apps: const <UpiApp>[kPhonePe, kGooglePay]),
+      );
       await signIn(tester);
-      await tester.tap(find.text('PhonePe'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Google Pay'));
+      await openUpiSheet(tester);
+      await tester.tap(find.text('Google Pay').last);
       await tester.pumpAndSettle();
 
       expect(h.recorder.properties('UPI App Selected'), <String, Object?>{
         'upi_app': 'Google Pay',
       });
+      // Choosing is not paying.
+      expect(h.gateway.paidWith, isEmpty);
     });
 
     testWidgets('a cancelled payment is reported as cancelled',

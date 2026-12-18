@@ -4,18 +4,42 @@
 // the app hides it here, a bad link is dropped here as it is there.
 // Pure functions only; tested by resolve.test.js.
 
-export const DEFAULT_SEED = "#6D28D9";
-const DEFAULT_FEATURES = [
-  "House floor plan", "Cost estimate", "Save and share", "Cancel anytime",
-];
+import { APP_TEXTS } from "./app_texts.js";
+
+export const DEFAULT_SEED = "#4A2BC2";
 const DEFAULT_FEATURE_ICONS = ["floor_plan", "calculator", "share", "cancel"];
 const MAX_FEATURES = 4;
 const MIN_RATIO = 0.25;
 const MAX_RATIO = 4;
 
-export const DEFAULT_AUTOPAY_TEXT =
-  "{trial} today for the first 24 hours, then {recurring} every month by " +
-  "UPI AutoPay. Cancel any time in your UPI app.";
+export const DEFAULT_AUTOPAY_TEXT = APP_TEXTS.en.autoPayMonth;
+
+/** AppLanguage codes, in the app's language-screen order. */
+export const LANGUAGES = Object.freeze(Object.keys(APP_TEXTS));
+
+/** Keys the backend may give per language, as `<key>_<code>`. Mirrors
+ *  RemoteConfig.isPerLanguageKey. */
+export function isPerLanguageKey(key) {
+  return key.startsWith("paywall_") || key === "login_slide_titles";
+}
+
+/**
+ * The rows with each filled `<key>_<language>` row laid over its `<key>`.
+ * Mirrors RemoteConfig.localizeRows: a blank language row falls through.
+ */
+export function localizeRows(rows, language) {
+  if (!language) return rows;
+  const suffix = `_${language}`;
+  const out = { ...rows };
+  for (const [name, value] of Object.entries(rows)) {
+    if (!name.endsWith(suffix)) continue;
+    const key = name.slice(0, -suffix.length);
+    if (isPerLanguageKey(key) && String(value ?? "").trim() !== "") {
+      out[key] = String(value);
+    }
+  }
+  return out;
+}
 
 // Name -> Material Symbols glyph, as kPaywallIcons in paywall_screen.dart.
 export const PAYWALL_ICONS = Object.freeze({
@@ -130,8 +154,39 @@ export function iconFor(value, fallback) {
   return { symbol: iconGlyph(v) ?? fallback };
 }
 
-/** Settings rows -> what the screens show. Mirrors RemoteConfig.fromRows. */
-export function resolveConfig(rows) {
+/**
+ * The on-demand plan `my_plan` would give a new user on [period] ("month" or
+ * "week"), from the rows the server reads (`monthly_amount`, `weekly_amount`,
+ * `cashfree_trial_amount`). Mirrors public.my_plan: a week with no usable
+ * weekly amount is offered as a month. For "legacy" (or anything else), null.
+ */
+export function planFor(rows, period) {
+  if (period !== "month" && period !== "week") return null;
+  const amount = (key) => {
+    const value = tryParseDouble(String(rows[key] ?? "").trim());
+    return value !== null && value > 0 && Number.isFinite(value) ? value : null;
+  };
+  const trialAmount = amount("cashfree_trial_amount") ?? 3;
+  const weekly = amount("weekly_amount");
+  if (period === "week" && weekly !== null) {
+    return { period: "week", trialAmount, recurringAmount: weekly };
+  }
+  const monthly = amount("monthly_amount") ?? amount("cashfree_recurring_amount") ?? 299;
+  return { period: "month", trialAmount, recurringAmount: monthly };
+}
+
+/**
+ * Settings rows -> what the screens show. Mirrors RemoteConfig.fromRows, with
+ * the app's own words in [language] (an AppLanguage code) as the fallback.
+ * [plan], when given, is an on-demand plan from `my_plan`
+ * (`{ period: "month"|"week", trialAmount, recurringAmount }`): the price and
+ * the AutoPay sentence are then that plan's, as PaywallPlan and
+ * RemoteConfig.autoPayStatementFor draw them. Without it, today's monthly
+ * display from the amount rows (a legacy account).
+ */
+export function resolveConfig(allRows, { language = "en", plan = null } = {}) {
+  const words = APP_TEXTS[language] ?? APP_TEXTS.en;
+  const rows = localizeRows(allRows, language);
   const has = (key) => Object.prototype.hasOwnProperty.call(rows, key);
   const raw = (key) => String(rows[key] ?? "").trim();
 
@@ -177,18 +232,42 @@ export function resolveConfig(rows) {
 
   const trialAmount = amount("cashfree_trial_amount", 3);
   const recurringAmount = amount("cashfree_recurring_amount", 299);
-  const trialPriceLabel = formatRupees(trialAmount);
-  const recurringPriceLabel = formatRupees(recurringAmount);
   const paywallTitleBadge = optional("paywall_title_badge", "");
   const autoPayText = optional("paywall_autopay_text", "");
+  const autoPayTextMonth = optional("paywall_autopay_text_month", "");
+  const autoPayTextWeek = optional("paywall_autopay_text_week", "");
+
+  // What the paywall shows: the on-demand plan, or today's monthly prices.
+  const onDemand = plan !== null && (plan.period === "month" || plan.period === "week");
+  const planPeriod = onDemand ? plan.period : "month";
+  const shownTrial = onDemand ? plan.trialAmount : trialAmount;
+  const shownRecurring = onDemand ? plan.recurringAmount : recurringAmount;
+  const trialPriceLabel = formatRupees(shownTrial);
+  const recurringPriceLabel = formatRupees(shownRecurring);
+  // A legacy plan reads exactly as before; weekly never borrows the monthly
+  // wording; monthly takes its own row, else the plain one, else the app's.
+  const template = !onDemand
+    ? autoPayText || words.autoPayMonth
+    : planPeriod === "week"
+      ? autoPayTextWeek || words.autoPayWeek
+      : autoPayTextMonth || autoPayText || words.autoPayMonth;
+
+  const appName = text("app_name", "Ghar AI");
+  // The backend's heading replaces the app's whole "Unlock {app}" as soon as
+  // either part has text; both blank (or missing) keeps the app's.
+  const backendTitle = Boolean(raw("paywall_title_prefix") || raw("paywall_title_suffix"));
+  const title = (key, fallback) =>
+    (backendTitle ? raw(key) : fallback).replaceAll("{app}", appName);
+  // RemoteConfig.ctaTextFor: the pay button's template, prices filled in.
+  const ctaText = text("paywall_cta_text", words.ctaText);
 
   return {
-    appName: text("app_name", "Ghar AI"),
+    appName,
     logoUrl: url("app_logo_url"),
     seedColor: parseColor(rows.theme_color) ?? DEFAULT_SEED,
-    paywallTitlePrefix: optional("paywall_title_prefix", "1-Day"),
+    paywallTitlePrefix: title("paywall_title_prefix", words.paywallTitle),
     paywallTitleBadge,
-    paywallTitleSuffix: optional("paywall_title_suffix", "Trial"),
+    paywallTitleSuffix: title("paywall_title_suffix", ""),
     badgeText: paywallTitleBadge,
     ratingValue: optional("paywall_rating_value", ""),
     ratingCaption: optional("paywall_rating_caption", ""),
@@ -196,23 +275,36 @@ export function resolveConfig(rows) {
     previewVideoUrl: url("paywall_video_url"),
     videoAspectRatio: ratio("paywall_video_aspect_ratio", 1),
     paywallSubtitle: optional("paywall_subtitle", ""),
-    features: list("paywall_features", DEFAULT_FEATURES).slice(0, MAX_FEATURES),
+    // Read but not shown since 2026-12-17, as in the app.
+    features: list("paywall_features", [...words.features]).slice(0, MAX_FEATURES),
     // The app's own icons belong to the app's own features only.
     featureIcons: has("paywall_features") || raw("paywall_feature_icons")
       ? paired("paywall_feature_icons") : DEFAULT_FEATURE_ICONS,
     showStrikePrice: flag("paywall_show_strike_price", false),
     accentColor: parseColor(rows.paywall_accent_color),
     autoPayText,
-    autoPayStatement: (autoPayText || DEFAULT_AUTOPAY_TEXT)
+    autoPayTextMonth,
+    autoPayTextWeek,
+    autoPayStatement: template
       .replaceAll("{trial}", trialPriceLabel)
       .replaceAll("{recurring}", recurringPriceLabel),
+    planPeriod,
     socialProofs: list("paywall_social_proofs", []),
     socialProofIcon: optional("paywall_social_proof_icon", ""),
-    ctaText: text("paywall_cta_text", "Try Now"),
-    upiSelectText: text("paywall_upi_select_text", "Select UPI App"),
-    upiSheetTitle: text("paywall_upi_sheet_title", "Pay with UPI AutoPay"),
+    ctaText,
+    ctaLabel: ctaText
+      .replaceAll("{trial}", trialPriceLabel)
+      .replaceAll("{recurring}", recurringPriceLabel),
+    upiSelectText: text("paywall_upi_select_text", words.upiSelectText),
+    upiSheetTitle: text("paywall_upi_sheet_title", words.upiSheetTitle),
+    // The app's own words only (ARB payingWith): the backend cannot word it.
+    payingWith: words.payingWith,
+    // The app's own perk tiles (6D, 2026-12-17): not set from the backend.
+    perks: [...words.perks],
     loginSlides: slides(),
     webUrl: url("webview_url"),
+    // RemoteConfig.loginOtpRequired: only the word false turns the SMS code off.
+    loginOtpRequired: raw("login_otp_required").toLowerCase() !== "false",
     trialAmount,
     recurringAmount,
     trialPriceLabel,

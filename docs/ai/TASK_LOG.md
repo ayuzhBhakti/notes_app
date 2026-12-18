@@ -15,6 +15,596 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-18 — All work committed
+
+**Request:** "commit all the changes".
+**Changes:** one commit on `feat/ad-attribution` with every change since `094d82d` (177 files). Not pushed.
+**Verified:** no secret files staged (`key.properties` and `*.jks` are gitignored); added lines scanned for API keys and private keys: none; no file over 1 MB.
+**Docs updated:** TASK_LOG, AGENT_CONTEXT.
+**Follow-ups:** push and open a pull request when the owner asks.
+
+## 2026-12-18 — Number-only sign-in switched on (login_otp_required = false)
+
+**Request:** "new release is live now turn off the login_with_otp".
+**Changes:** live `app_config.login_otp_required` `true` → `false` (`supabase db query --linked`). No code change. Release 1.0.10+11 is live on Play (owner).
+**Why:** owner's decision 2026-12-17; the app holds no confidential data. Accepted risk: anyone who types a number signs in as it (07-known-issues).
+**Verified:** row reads `false`; `phone-login` `number` action for the review number 9931133385 answers 409 `otp_required` (no SMS, no session). Not tried with an ordinary number (that would sign in a real person's account).
+**Docs updated:** TASK_LOG, AGENT_CONTEXT, 07-known-issues, 09-deep-link-onboarding.
+**Follow-ups:** undo by setting the row to `true`; no release needed.
+
+## 2026-12-17 — Release 1.0.10+11 prepared for Play
+
+**Request:** "now bump the version and prepare release build to upload on playstore".
+**Changes:** `pubspec.yaml` version first bumped to 1.0.11+12, then set back to **1.0.10+11** on the owner's word: Play's latest is versionCode 10 (1.0.9), and the earlier 1.0.10+11 bundle (commit `094d82d`) was never uploaded, so 11 is the next code. Play listing corrected in `store/play/en|hi/full_description.txt`: price ₹299 → ₹499 (the live `cashfree_recurring_amount`), all 8 languages, choices and Vastu, 3D model, house pack PDF, "another design"; "do not cover vastu" removed (there is a Vastu option now). New `release_notes.txt` (en 319, hi 298 characters; limit 500).
+**Built:** `build/app/outputs/bundle/release/app-release.aab`, 68.2 MB, sha256 `3a7ad98715733af2244d83a2e9b8dde9b61280fc99271015c8cf511d05b43825`, signed with the upload key (SHA-256 `C3:40:52:4B…`); versionName 1.0.10, versionCode 11, target and compile SDK 36. Also a release APK of the same code.
+**Verified:** `flutter analyze` clean; 491 Flutter tests, 281 Deno `_shared` tests, 30 admin preview tests pass; `deno check` clean on the five app-facing functions; every function the app calls is live; the live webhook matches the code except the on-demand parts. **Not verified:** this exact build on the phone (the test phone disconnected; the previous release build of the same code ran on it).
+**Owner before upload:** upload `website/` (live privacy policy is the 2026-12-15 copy); paste the listing text and release notes; Data safety for Firebase Analytics and the advertising ID; new screenshots (the current ones show the 2026-12-14 design); commit the code. Weekly/on-demand stays off.
+**Docs:** AGENT_CONTEXT, this log; `store/play/` listing text.
+
+## 2026-12-17 — Settings screen redesigned
+
+**Request:** design the Settings screen on the redesign artifact; then "i have make some changed at profile screen check once and then implement". The owner's edit removed the "Your plan" card; the rest of board 3b stayed.
+**Changes:**
+- [profile_screen.dart](../../lib/screens/profile_screen.dart) rewritten: title "Settings"; account card (masked number, "Signed in with your mobile number", Premium pill for stage `web` only); tiles for plans left today and plots saved; one card of rows (Language, Help: call or WhatsApp, Email us, Terms and policies) with two bottom sheets; Log out (`profile_logout_button`) and "Ghar AI · Version …" at the foot.
+- The number: new [signed_in_phone.dart](../../lib/models/signed_in_phone.dart) reads the `phone` claim of the saved access token (no server change) and masks it; `signedInPhoneProvider`.
+- The About sheet (`lib/widgets/about_bottom_sheet.dart`) deleted; its constants moved to [app_info.dart](../../lib/models/app_info.dart) (also used by the house pack), with the WhatsApp link `wa.me/917483533385`.
+- 7 new ARB keys in 8 languages (two ICU plurals for the tile labels); TRANSLATIONS_REVIEW regenerated.
+- Tests: `signed_in_phone_test.dart` (4); the About test replaced by two Settings tests (review number: no Premium, both sheets, links do not crash; subscriber: Premium).
+**Verified:** `flutter analyze` clean; 491 tests pass; `review_account.yaml` check-syntax OK. Release build on the test phone, review number: "+91 99311 •••85", 0 plans left, 17 plots saved, the help sheet. **Not verified:** that +91 74835 33385 has WhatsApp.
+**Docs:** 02-architecture, 03-app-flow, 08-e2e-testing, AGENT_CONTEXT, TRANSLATIONS_REVIEW, this log.
+
+## 2026-12-17 — Live theme colour and login slides changed for the redesign
+
+**Request:** "set theme_color to #4A2BC2 and clear the login slides".
+**Changes (live `app_config`, one transaction):** `theme_color` `#6D28D9` → `#4A2BC2`; `login_slide_images` blanked (row kept, public). It was `https://pub-1e181b2f93f74a72b95dedf4e7fc86f3.r2.dev/conVid/evos/01_plan.jpg|…/02_form.jpg|…/03_cost.jpg|…/04_breakdown.jpg` (same folder); put that back to undo. `login_slide_titles` was already blank. No `webview_sources` row has slides; `reelo`, `cleanwire` keep their own `theme_color`.
+**Effect:** a blank row splits to no slides, so the new app shows the violet sign-in header; released versions show their older no-carousel layout. Sign-in and paywall now use the home's violet.
+**Verified:** rows read back; on the test phone (release build, cold start after log-out) the number screen shows the violet header in `#4A2BC2`. The test phone is now signed out.
+**Docs:** 07-known-issues, AGENT_CONTEXT, this log.
+
+## 2026-12-17 — Redesign built into the app, with automatic code fill from the SMS
+
+**Request:** "yes build the redesign in the app with auto OTP fill" (the "Ghar AI redesign" artifact: sign-in, code screen 2b, home, plan, 3D, paywall 6D).
+**Changes:**
+- Theme: [theme.dart](../../lib/theme.dart) holds the design tokens (paper `#F7F5F1`, white cards, ink `#16131F`, muted `#6B6577`, line `#E7E2EA`, violet `#4A2BC2`, marigold) in `appColorScheme`/`buildAppTheme`; `BrandShell` uses the same theme with the backend's `theme_color`, now exactly that colour. Default `seedColor` `#4A2BC2` (app and `admin/preview/resolve.js`). Chip label style without a colour made chip text white: removed.
+- Code screen ([otp_screen.dart](../../lib/screens/onboarding/otp_screen.dart)): SMS icon tile, "Sent by SMS to … · Change" (`otp_change_number`), white boxes, "We fill it in for you when the SMS arrives", "Didn't get it? Resend code in 0:24".
+- Automatic code fill: Android SMS User Consent API. Kotlin [SmsCodeChannel.kt](../../android/app/src/main/kotlin/com/spacewire/evos/smscode/SmsCodeChannel.kt) (receiver for `SMS_RETRIEVED_ACTION`, starts only Play services' own consent sheet, takes the six digits), `MainActivity` wiring (`onActivityResult`, dispose), Gradle `play-services-auth-api-phone:18.1.0`; Dart [sms_code_service.dart](../../lib/services/sms_code_service.dart) and `smsCodeReaderProvider`. Starts when the code screen opens and after each resend, stops when it closes; a code arriving fills the boxes and verifies.
+- Sign-in ([phone_screen.dart](../../lib/screens/onboarding/phone_screen.dart)): without backend slides, a violet header (welcome, "Your house plan, ready in a minute", pitch) and three tiles; the header shrinks while the keyboard is open. With slides, the carousel layout stays. White number field.
+- Home ([house_home_screen.dart](../../lib/house/house_home_screen.dart), [house_choices_editor.dart](../../lib/house/house_choices_editor.dart)): "1 · Your plot" and "2 · Your home" cards, bedroom stepper, pills, extra tiles, Vastu switch, "More options" fold (quality, toilets, scope), buttons pinned at the bottom, marigold quota pill. Shared segment track in [house_widgets.dart](../../lib/house/house_widgets.dart).
+- Plan screen ([house_result_screen.dart](../../lib/house/house_result_screen.dart)): plot-size title with a Share pill, tabs Plan / 3D / Cost on the track, ink floor pills, drawing in a white card, "Another design" and "Change choices" side by side; dark "House pack for your builder" card with a marigold Send on the 3D tab.
+- Paywall ([paywall_screen.dart](../../lib/screens/onboarding/paywall_screen.dart)) as 6D: white, no brand header, square picture with a violet shadow, 26 px heading, ₹ 30 / 3 at 92 px with a marigold underline, three perk tiles (new ARB keys), framed "Paying with PhonePe" row, ink pill pay button, AutoPay line kept. Admin preview mirrored (`screens.js`, `preview.css`, `theme.js`, `resolve.js`, `app_texts.js` perks; test compares perks with the ARBs).
+- 21 new ARB keys in all 8 languages (OTP words, sign-in header, home sections, pack card, perks). Translations need the native-speaker check with the rest.
+- Privacy policy: a line on the one-message SMS consent (not uploaded).
+- Tests: new [sms_autofill_test.dart](../../test/sms_autofill_test.dart) (6); harness `FakeSmsReader`; tests updated for the stepper, the "More options" fold, the moved paywall pieces and below-the-fold buttons.
+**Verified:** `flutter analyze` clean; 486 Flutter tests pass; admin preview 30 Deno tests pass; Maestro `check-syntax` OK on both flows. Release APK on the test phone (live backend): home, sign-in (carousel, live slides), code screen with the review number (listener started, no errors in logcat), sign-in, History, plan tab and 3D tab seen. The paywall was checked in a widget-test render with real fonts (the review number skips it). **Not verified:** a real SMS and Android's consent sheet; the paywall on a phone.
+**Owner:** set live `theme_color` to `#4A2BC2` so sign-in and paywall match the home (rule 17b); clear `login_slide_images` if the new sign-in header should show instead of the carousel.
+**Docs:** 01-overview, 02-architecture, 03-app-flow, 07-known-issues, 08-e2e-testing, ADMIN_PANEL_GUIDE, AGENT_CONTEXT, TRANSLATIONS_REVIEW (regenerated), this log; `website/privacy-policy.html`.
+
+## 2026-12-17 — "1 plans left today" fixed in all 8 languages
+
+**Request:** "fix the 1 plans left today wording".
+**Changes:** `housePlansLeft` is an ICU plural (`{n, plural, =1{...} other{...}}`, int `n`) in all 8 ARBs, so the singular is right in every language (e.g. "1 plan left today", "आज 1 नक्शा बाकी", "இன்று 1 வரைபடம் மீதம்"). `HouseStrings.plansLeft` is now a function `plansLeft(int)`; the home chip calls it rather than replacing `{n}`.
+**Verified:** `flutter analyze` clean; 480 Flutter tests (new: one plan left reads as one; English 1 and 2). Release build installed on the owner's phone.
+**Docs updated:** this entry, `AGENT_CONTEXT.md` (count).
+
+## 2026-12-17 — Planner: pooja and toilet placement fixed (not deployed)
+
+**Request:** "it's still doing very bad mistakes ... pooja space after there is store space ... use the architect skills" (the owner's 30×40 G+1 plan: a store reached through the pooja room, the pooja room beside the stairs and parking, and the toilet between the kitchen and the dining room).
+**Changes (all in `_shared/`):**
+- `house_v2_blocks.ts`:
+  - `poojaBlock` is a pooja room alone (narrow column only); the pooja + store shape where the store opened off the pooja room is gone;
+  - `diningBlock(commonToilet, pooja)` offers a pooja corner of the dining room, `stack(pooja, store)` beside it, both opening off the dining room.
+- `house_v2_program.ts`: passes `choices.pooja` to the dining block.
+- `house_plan_v2.ts` scoring:
+  - pooja sharing a wall with a toilet or the stairs +90;
+  - a toilet sharing a wall with the kitchen, dining or pooja room +35;
+  - a second pooja room +300;
+  - a floor with a bedroom but no toilet +1000.
+- Tests:
+  - new: nothing opens off a pooja room (exactly one door); every floor with a bedroom has a toilet (24 plots × G..G+2);
+  - the Vastu kitchen test now runs without a pooja room (on 30×40 the pooja corner and a south-east kitchen do not both fit; the asked-for room wins and the miss is noted).
+- `tool/plans_v2_preview/make.ts`: the before/after sheet is dropped (its old planner is deleted).
+
+**Verified:** Deno `_shared` 281 pass; pictures regenerated (30×40 and 20×40 checked by eye).
+**Trade-off:** 30×40 G+1 with 4 bedrooms and a car notes "no room for the pooja room".
+**Deployed** (owner: "yes deploy it"): `house-generate` v10. The live v9 differed only in `house_plan_v2.ts`, `house_v2_blocks.ts` and `house_v2_program.ts`. GET → 405, no token → 401.
+**Docs updated:** this entry, `AGENT_CONTEXT.md` (Deno count).
+
+## 2026-12-17 — No-AI planner deployed; new build on the owner's phone
+
+**Request:** "yes deploy it and install on my phone".
+**Checked first:**
+- `house_sessions.program` is jsonb, and `naksha_source` allows `rules`; `house_rates` has 9 rows.
+- The live v8 differs from ours only by the removal of the AI caller (and comments in `house_types.ts`); sign-in, subscription, settings and inputs are identical.
+
+**Done:**
+- `house-generate` v9 deployed (GET → 405; no token → 401; other functions unchanged).
+- Migration `20261217150000` applied alone, then `migration repair`: the OpenRouter rows are gone; `20261216120000` is still unapplied.
+- Release build installed on the owner's phone (`-r`, review account).
+
+**Verified live, end to end on the phone:** 30×40 G+1 with 3 bedrooms and 1 car. The plan came from v2 ("Design 1 of 168", living and parking at the front, a passage, the kitchen beside the dining room). Stored `program` has version 2, bedrooms 3, 168 variants, 0 notes, `naksha_source` `rules`.
+**Live data:** the review account's plan count for today was reset to 0 for the owner's own test (owner's instruction).
+**Seen, not fixed:** the English "1 plans left today" plural (an older string).
+**Docs updated:** this entry, `AGENT_CONTEXT.md`.
+
+## 2026-12-17 — No-AI planner connected to the server and the app; AI removed (not deployed)
+
+**Request:** "polish further first, then connect to the app" (no subagents).
+**Server:**
+- `house_service.ts` calls `planV2(inputs, choices)` and stores a `PlanRecord` {version 2, choices, variant, variants, notes} in `house_sessions.program`; `publicSession` adds `plan`.
+- `naksha` takes `choices`; `regenerate` takes `choices` (back to design 0) or `another: true` (the next design). A typed `changes` from older apps answers 503 `changes_unavailable`.
+- A plan made on a costed plot re-costs it; `costOf(inputs, rates, plannedSqft)` uses the plan's built-up area.
+- `house-generate` no longer builds an AI caller.
+- Deleted: `house_ai.ts`, `house_ai_openrouter.ts`, `house_layout.ts`, `house_program.ts` and their tests.
+- New migration `20261217150000_remove_house_ai.sql` (not pushed).
+
+**App:**
+- Models `PlanChoices`, `PlanNote`, `PlanInfo`; `HouseForm.choices`; `HouseSession.plan`.
+- Backend `makeNaksha(..., choices)` and `changeNaksha(id, {choices})`; the test-mode fake and the harness are updated.
+- New `house_choices_editor.dart` (Auto plus each option; ids `house_choice_<key>_<value>`) replaces the notes field on the home form and the typed change sheet.
+- Result screen: `house_change_button` makes another design; the new `house_change_choices_button` opens the choices sheet; plan notes and "Design n of total" are shown.
+- `HouseStrings.l`, `noteText`, `vastuRule` and the choice labels; 41 new ARB keys in 8 languages; 7 wishes-era keys removed.
+- 3D: `kOpenGround` (no walls; no upper-floor slab; the roof is per built top-floor room with a parapet on the outer edges).
+- House pack: the room table leaves out open ground and passages.
+
+**Website:** the privacy policy's AI section is replaced (OpenRouter removed, dated December 17, 2026); the FAQ now describes choices. Not uploaded.
+**Verified:**
+- `flutter analyze` clean; 479 Flutter tests; Deno `_shared` 279 (the AI and packer tests went with their code); `deno check` on all functions; admin preview 30; Maestro `check-syntax` OK.
+
+**Not verified:** on a phone or against a server (the live `house-generate` v8 is still the AI-era one; a new app build sending choices to it would have `another`/`choices` refused).
+**Docs updated:** this entry, `AGENT_CONTEXT.md` (rules 29 and 30, current state), `10-analytics.md`, `MIXPANEL_EVENTS_GUIDE.md`.
+
+## 2026-12-17 — No-AI planner v2, round 4: polish (not live)
+
+**Request:** "polish further first, then connect to the app".
+**Changes:**
+- `house_plan_v2.ts`:
+  - tandem 2-car parking (≥ 30 ft deep) costs +60, so two single spaces side by side win where two columns are free;
+  - a kitchen not sharing a wall with the dining room costs +70 (was +40).
+- `house_v2_choices.ts`: villa plots (≥ 3,000 sq ft) default to a study.
+
+**Result:**
+- 100×50 and 50×80 G+1 get side-by-side parking and a study upstairs;
+- 100×50 has its kitchen next to the dining room;
+- 45×70 G+2 gets side-by-side parking.
+
+**Verified:** Deno `_shared` 328 pass; pictures regenerated.
+**Docs updated:** this entry.
+
+## 2026-12-17 — No-AI planner v2, round 3: wide plots (not live)
+
+**Request:** "fix the weak points first, start with wide plots" (no subagents).
+**Changes:**
+- **`house_v2_frames.ts`:** on plots 48 ft and wider the house is centred, the leftover width split into a lawn on each side; spans and mirrors are adjusted.
+- **`house_v2_choices.ts`:** plots of 3,000 sq ft and more default to 2-car parking.
+- **`house_plan_v2.ts`:**
+  - such plots with floors above keep a second bedroom on the ground (`VILLA_SQFT`);
+  - full-depth side lawns are not counted as open-space fragments;
+  - the score keeps its parts, and a new `debugScores()` export is for tuning.
+- **`house_v2_sizes.ts`:** the lounge may be 20 ft long, like the living room it stands over. Without this, every wide G+1 candidate failed.
+
+**Result (pictures regenerated in the scratchpad `plans_v2/`):**
+- 60×40 and 70×35 G read as villas: F5, 20 ft living in the middle, bedroom wings, side lawns.
+- 50×50 and 100×50 G+1 get a centred house with side lawns and all bedrooms.
+- 40×60 has 2 garden pieces instead of 3.
+- 20×40 G+1 with a car has no ground bedroom: the car takes the depth, which is a real trade-off the parking choice decides.
+
+**Still weak:**
+- 40×60 has 2-car tandem parking 14×32 and a small kitchen at the back;
+- 100×50 is a 32 ft house on a 100 ft plot (F5 loses because 5 bedrooms leave its upper floor mostly terrace).
+
+**Verified:** Deno `_shared` 328 pass; `deno lint` clean on the planner.
+**Docs updated:** this entry.
+
+## 2026-12-17 — No-AI planner v2: step 1 built, then a second round from the owner's review (not live)
+
+**Request:** "start building"; then, after the first pictures, "go ahead with the next round and dont use subagents".
+**Step 1:** a new planner, `_shared/house_plan_v2.ts` plus `house_v2_*.ts` (templates F1/F2/F3/F5 by width, a size table, a passage, open space, Vastu, variants, `planProblems` guarantees). Tests `house_plan_v2.test.ts` (24 test plots). Picture tool `tool/plans_v2_preview/`. Not wired into `house-generate`.
+**Round 2 (by me, no subagents):**
+- `house_v2_blocks.ts`: each store, utility or dress in a shape costs 5, so they appear only where needed.
+- `house_plan_v2.ts` scoring:
+  - stairs at the back +45;
+  - kitchen not sharing a wall with the dining room +40;
+  - each extra open piece +25;
+  - each small room +8.
+- `house_v2_sizes.ts`:
+  - kitchen preferred 9 × 10.5;
+  - living and lounge up to 20 ft long;
+  - stairs up to 10 ft wide;
+  - passages from 3 ft (3.5 preferred).
+- `house_v2_frames.ts`: plots 48 ft and wider get wider halls and spans (the bays stay ≤ 14 ft; 16 ft bays lost bedrooms).
+- `house_v2_choices.ts`: 500 sq ft per default bedroom.
+- **Key fix:** for 20 ft G+1 plots the F2 template could never place its stairs (a 10 ft bay was too wide for 8 ft stairs; the 6.5 ft service column too narrow), so 20 × 40 G+1 always fell back to F1. It now gets F2 with car parking and the stairs at the front.
+
+**Verified:** Deno `_shared` 328 pass; the pictures are regenerated in the scratchpad `plans_v2/`.
+**Still weak:**
+- wide plots (100 × 50, 50 × 80) get a house about 30 ft wide and a big garden; they need a wide or courtyard template;
+- 40 × 60 has fragmented garden strips;
+- 20 × 40 G+1 has no ground-floor bedroom.
+
+**Docs updated:** this entry. The plan doc's "As built" covers round 1; round 2 is logged here.
+
+## 2026-12-17 — Plan: better house plans with no AI (not built)
+
+**Request:** "the results are not good and one more thing can be remove this costing completely just like 3D model".
+**Found:**
+- All 142 live plans came from the rules (`naksha_source = rules`); the AI was never used.
+- The poor shapes come from `house_program.ts` weights (shares, not sizes) and the band packer (`house_layout.ts`), which stretches rooms to fill the plot: a 100×50 plot got 30×38 bedrooms and a 57×12 living room. There is no passage, no open space and no Vastu.
+
+**Changes:** new `docs/HOUSE_PLAN_V2_PLAN.md`:
+- real room size limits, templates by plot width, leftover space as open space, a passage, Vastu, free variations and a 25-plot test set;
+- typed wishes replaced by choices (8 languages);
+- the AI removed (code, the OpenRouter rows, the privacy lines);
+- decisions D-1 to D-5.
+
+No code was changed.
+**Docs updated:** the plan, `docs/README.md` index, this entry.
+
+## 2026-12-17 — Realistic-picture clean-up done in production
+
+**Request:** "yes do the clean-up steps".
+**Done, in this order:**
+1. Removed the one test picture through the Storage API (`supabase storage rm ... --experimental --yes`).
+2. Deployed `house-generate` v8 without render, first, so that the live v7 never ran against dropped columns. v8 equals v6 except for the equivalent `hasAccess`/`dailyLimit` refactor; all `_shared` files it uses equal v6's. Smoke tests: GET → 405, no token → 401.
+3. Applied migration `20261217140000` ALONE in one transaction, then `migration repair`. The database may not remove rows from `storage.buckets` on hosted Supabase, so the empty bucket was removed with `supabase storage rm -r ss:///house-renders --yes`.
+
+**Verified live:**
+- No render rows, table, columns, functions or bucket remain (the only bucket is `evos`).
+- The plan functions are intact; all 62 `plan` usage rows are kept; the only usage row removed was the 1 render row.
+- History: `20261216120000` is still unapplied; `20261217120000`, `130000` and `140000` are applied.
+- Today: 77 plans by 33 users.
+
+**Not seen:** a real plan through v8 in the minutes after the deploy (no new plots in 15 minutes). v8 is v6's code.
+**Docs updated:** this entry, `AGENT_CONTEXT.md`.
+
+## 2026-12-17 — AI realistic picture removed; "House pack" PDF added
+
+**Request:** "i dont like the picture ... export the 3d model and user can see or show to his builder and mystry ... remove the feature of realistic picture". The owner chose "PDF house pack".
+**Done live:** `house_3d_enabled` set to `false` at once (kill switch). One picture was ever made (≈ ₹3.3).
+**Code (uncommitted):**
+- **Removed:** the render card, backend calls, models, errors, analytics and ARB keys; `RemoteConfig.house3dEnabled` and its admin mirror; the server `render`/`render_quota` (they now answer 400 `invalid_request`); `openRouterPicture`; `_shared/house_render*.ts` and their tests (backup in the scratchpad `render_backup/render_files.tgz`); the privacy policy line (the file equals HEAD again).
+- **New migration `20261217140000_remove_house_render.sql`** (NOT pushed): drops the render functions, `house_render_days`, the `house_sessions` render columns and the 4 rows, and non-plan `house_usage` rows. It keeps `house_usage.kind` and the key, and drops the empty bucket only.
+- **House pack:** `house_pack_button` on the Plan and 3D tabs makes `GharAI_<pincode>_<w>x<l>.pdf` and shares it as `application/pdf`.
+  - Pages are drawn by Flutter (`house_pack_pages.dart`; Indic scripts shaped correctly), rasterised at 1240×1754 and written by our own PDF writer (`house_pdf.dart`, no new dependency).
+  - Pages: a cover with the front 3D view, two more sides, one per floor (2D plan, 3D inside, room table) and the cost.
+  - Event `House Pack Shared`.
+- **Cost tab:** an overflow at 360 dp with text size 2 is fixed.
+
+**Verified:**
+- `flutter analyze` clean; 478 Flutter tests; 287 Deno tests; `deno check` on all 9 functions; admin preview 30.
+- On the owner's phone (release, live): a G+1 100×50 plan gave a 5-page PDF named `GharAI_560058_100x50.pdf`; the share sheet opened; the print preview showed correct pages 4 and 5.
+
+**Not done yet (needs the owner's go-ahead):**
+1. empty the `house-renders` bucket (1 object);
+2. apply `20261217140000` alone;
+3. deploy `house-generate` without render.
+
+Until then the live v7 still has the render branch, but it answers 403 `render_disabled` because the switch is off.
+**Docs updated:** this entry, `AGENT_CONTEXT.md`; the agent updated `HOUSE_3D_PLAN`, 02, 03, 07, 08, 09, 10, `MIXPANEL_EVENTS_GUIDE`, `TRANSLATIONS_REVIEW` and `README`.
+
+## 2026-12-17 — AI realistic picture deployed; switch ON for the owner's test
+
+**Request:** "yes deploy it, and i want to test myself".
+**Checked first:**
+- Live `house_usage` key was (user_id, day); none of the new objects existed; the OpenRouter key is set; 32 users had made 76 plans today.
+- The downloaded live `house-generate` differs only by the render code and equivalent refactors (`hasAccess` hoisted, `dailyLimit` gains a fallback). `house_service.ts`, layout and cost are unchanged; `isProfileAccessActive` and `isTestPhone` are identical.
+
+**Done:**
+- Migration `20261217130000` applied ALONE in one transaction, then `migration repair`. `20261216120000` is still unapplied.
+- `supabase/tests/house_render.sql` ran on live inside its own rollback: passed, nothing left.
+- `house-generate` deployed as v7.
+- `house_3d_enabled` set to `true`; released app versions never read it (`git grep` on HEAD: 0 files).
+- The release build is on the owner's phone (`-r`, the review account still signed in).
+
+**Verified live:**
+- The key is (user_id, day, kind); today's 76 plans are all `plan`, unchanged.
+- The rows are as seeded; the bucket is private (10 MB); the 6 quota functions are not executable by anon or authenticated; 0 storage policies.
+- GET → 405; `render` without a token → 401; the other functions' versions are unchanged.
+
+**Undo:** set `house_3d_enabled` back to `false` (the kill switch).
+**Not yet seen:** a real picture (the owner is testing).
+**Docs updated:** this entry, `AGENT_CONTEXT.md`.
+
+## 2026-12-17 — AI realistic picture built (step 2 of HOUSE_3D_PLAN.md), reviewed; not pushed or deployed
+
+**Request:** "now build the AI realistic picture step 2".
+**Built:**
+- **Server:**
+  - `house-generate` actions `render` and `render_quota`.
+  - `_shared/house_render*.ts`: a port of the outside 3D view, kept in parity with the Dart model by a fixture both test suites read; a pure-TS rasteriser and PNG encoder; a prompt built by code; the rules.
+  - `openRouterPicture` in `house_ai_openrouter.ts`: OpenRouter Images API `POST /api/v1/images`, `google/gemini-2.5-flash-image`, ≈ $0.039 a picture.
+- **Migration `20261217130000_house_render.sql`** (not pushed):
+  - `house_usage.kind` with key (user_id, day, kind); the plan functions are unchanged in behaviour;
+  - `house_render_days` (the global count);
+  - `house_take_render_quota` (returns `left_today` and `charged_day`), `house_return_render_quota(user, day)`, `house_render_quota_used`;
+  - `house_sessions.render_path`, `render_hash`, `render_started_at`;
+  - a private bucket `house-renders`;
+  - rows `house_3d_enabled` = false, limit 2, cap 300, the model.
+- **App:** a render card on the 3D tab, 12 new words in 8 languages, analytics `House Render *`, and a privacy policy line (not uploaded).
+
+**Security review:** no critical or high findings. Fixed:
+- MEDIUM: a double tap paid twice; now one render per plot at a time, 409 `render_in_progress`;
+- LOW: the refund goes to the day that was charged;
+- LOW: the provider's image is size-capped and its host allow-listed;
+- LOW: `render_quota` checks the flag and access, and answers a clean 503 before the migration.
+
+Owner decisions (listed in the plan and in 07): about 150 trial accounts could drain the 300 cap; files are not deleted with an account. Live storage has 0 policies on `storage.objects` (checked read-only), so the new bucket is reachable only by the server.
+**Verified:**
+- `flutter analyze` clean; 475 Flutter tests; 342 Deno tests; `deno check` on all 9 functions.
+- The migration ran twice and its SQL test passed on a local Postgres.
+
+**Not verified:** a real Gemini call (shape fidelity, cost, time), the function on Supabase Edge, anything on a phone.
+**Docs updated:** this entry, `AGENT_CONTEXT.md`; the agent updated `HOUSE_3D_PLAN`, 02, 03, 07, 08, 09, 10, `MIXPANEL_EVENTS_GUIDE`, `TRANSLATIONS_REVIEW` and `website/privacy-policy.html`.
+
+## 2026-12-17 — Free 3D house model built (step 1 of HOUSE_3D_PLAN.md), tested on the owner's phone
+
+**Request:** "yes go with your suggestions, start building the free 3D model first"; then "run the review test and send screenshots" and "reset the limit for test number and continue".
+**Built (app only, no server, no AI, no new package; uncommitted, not released):**
+- `house_3d_model.dart`: the plan → boxes (walls with door and window gaps, slabs, stairs, parapet, roof; 10 ft floors).
+- `house_3d_view.dart`: our own painter, back-to-front faces, a light, orbit, pinch and double-tap.
+- A 3D tab beside Plan and Cost: Inside (dollhouse, names) or Outside; floors G / G+1 / All; sharing as a PNG.
+- New ARB keys `house3d*` in 8 languages.
+- Event `House 3D Viewed`.
+- Details in the plan's "As built (step 1)".
+
+**Fixed after the phone test (tests first):**
+1. Outside now starts at a lower angle (`House3dCamera.outsidePitch` 0.5; `startFor(mode)` sets each mode's start and double-tap reset), so the front shows instead of mostly the roof.
+2. Room names in 3D never break inside a word: new `roomLabelWordsFit` in `naksha_view.dart` (shared with `roomLabelFontSize`), and a name that cannot fit even at the smallest size is left out.
+
+A drag in Outside seemed to switch back to Inside. That was my blind fixed-position taps: tapping by element, 5 of 5 rounds kept Outside. A widget test now guards it.
+**Live change (owner's instruction):** `house_usage` for the review account (`855b9ba3…`), day 2026-12-17, `used` 3 → 0, so the test could make plans. Undo: set it back to 3.
+**Verified:**
+- `flutter analyze` clean; 456 Flutter tests.
+- On the owner's phone (release build, live backend, review number): a G+1 plan. Seen: Inside per floor and All, turning, Outside before and after the fix.
+
+**Docs updated:** this entry, `AGENT_CONTEXT.md`; the agent updated 03, 07, 08, 10, `MIXPANEL_EVENTS_GUIDE`, `TRANSLATIONS_REVIEW`, `README` and the plan.
+
+## 2026-12-17 — Plan for a 3D house model with a daily limit (not built)
+
+**Request:** "implement 3d model design feature with backend limit how many user can create 3d model in a day before to implement anything first plan this feature implementation with minimum ai costing and with best results".
+**Found:** every plan is already exact 3D-ready geometry (`Naksha`: rooms in feet per floor, plus doors), so the model needs no AI.
+**Changes:** new `docs/HOUSE_3D_PLAN.md`:
+- a free 3D "dollhouse" model drawn on the phone by our own painter (no AI, no WebView, no new library);
+- an optional AI realistic picture: one Gemini 2.5 Flash Image call via the existing OpenRouter key (≈ ₹3.3), guided by a render the server makes itself, cached per design;
+- backend rows `house_3d_enabled`, `house_render_daily_limit` (2), `house_render_global_daily_cap` (300 ≈ ₹1,000/day max) and `house_render_model`;
+- decisions D-1 to D-5.
+
+No code was changed.
+**Docs updated:** the plan, `docs/README.md` index, this entry.
+
+## 2026-12-17 — "Paying with" row with real UPI app icons (like AutoPay Alert)
+
+**Request:** "all payment options will show just same like other apps like autopay alert with app icons". The owner chose the "Paying with" row layout.
+**Changes:**
+- `UpiAppIcons.kt` (new, ported from AutoPay Alert): each UPI app's launcher icon as a 192 px PNG, or null.
+- `PaymentsChannel.kt`: the list carries `icon` and is built off the main thread; a failure gives an empty list.
+- `UpiApp.icon` (optional).
+- Paywall: the row `paywall_upi_selector` above Pay Now shows the icon (else a letter, else a ₹ mark), "Paying with" (new ARB `payingWith`, 8 languages) and the app's name, with a chevron.
+  - Tapping it opens the sheet: real icons, the selected app first and ticked.
+  - Pay Now pays directly with the selected app (the last pick, else the first installed). The sheet opens on Pay Now only when there is no app.
+- Processing screen: shows the UPI app's icon.
+- Admin preview: mirrored.
+- Maestro `onboarding.yaml`: checks the row.
+- Docs: 08, 09, 10, `TRANSLATIONS_REVIEW` (Hinglish and Malayalam "Paying with" need a native check).
+
+**Verified:**
+- `flutter analyze` clean; 410 Flutter tests; admin preview 30.
+- Release build installed on the owner's phone (`-r`).
+
+**Found on the phone:** Paytm (10.84.11) is installed, but it disables its own `UPIDeeplinkActivity` and `UpiMandateDeepLinkActivity` until UPI is set up inside Paytm. Nothing on the phone answers `upi://pay` or `upi://mandate`, so the row rightly shows "Select UPI app". This is not an app bug; the release app before today showed the same. The real icons have not been seen on a device yet.
+**Docs updated:** this entry, `AGENT_CONTEXT.md` (test count).
+
+## 2026-12-17 — Paywall price larger and the offer centred
+
+**Request:** "3 rupee can be more bigger and centerlized its looking odd".
+**Changes:**
+- `paywall_screen.dart`: the scrolling part is now a `CustomScrollView` with `SliverFillRemaining(hasScrollBody: false)`. The title and price block (`paywall_offer`) sits between two `Spacer`s, so it is centred in the room between the picture and the pay button, and the page still scrolls when it doesn't fit.
+- `_Price`: the amount is 96 px, weight 800 (`paywall_price_amount`; it was `displayLarge`, 57), with a smaller raised ₹ (0.46×); `FittedBox` keeps a longer amount on one line.
+- The admin preview is mirrored (`.pw-offer` with `margin: auto`, `.pw-amount` 96 px, `.pw-rupee`); not viewed in a browser.
+- Tests: new centring test (360 dp); two tests read the amount by key, because "₹" and "3" are separate texts now.
+
+**Verified:**
+- `flutter analyze` clean; 402 Flutter tests; admin preview 30.
+- The release build is on the owner's phone (installed with `-r`, so their data is kept) and a screenshot was checked.
+
+**Docs updated:** this entry, `AGENT_CONTEXT.md` (test count).
+
+## 2026-12-17 — Paywall simplified to one offer (Makaan AI's structure); live title rows deleted
+
+**Request:** "we need to keep our paywall very simple as makaan Ai app"; then "yes blank the title rows too".
+**Makaan AI's paywall** (read through the accessibility tree; it blocks screenshots): name, picture, "Unlock …", a big price, one "Pay Now ₹1" button, "then ₹999/month · Cancel anytime", Terms · Privacy. Only the structure was taken: none of its words, assets or colours.
+**Changes (app, uncommitted, not released):**
+- `paywall_screen.dart`:
+  - scrolling part: brand header, a larger picture, the title, the big trial price, the test-mode notice;
+  - pinned foot: one full-width `paywall_try_now_button` "Pay Now {trial}", the one-line AutoPay statement "then {recurring}/month (or /week) by UPI AutoPay · Cancel anytime", then Terms · Privacy.
+- **Removed from the screen:** `_Features` (rows still parsed) and the UPI selector bar `_PayBar`/`paywall_upi_selector`. One UPI app pays directly; two or more open the sheet (the last pick first and ticked); none shows what to install.
+- **New ARB keys:** `paywallUnlock` "Unlock {app}" and `paywallPayNow`. `autoPayMonth`/`autoPayWeek` were shortened (they keep "UPI AutoPay" and the period, rule 16).
+- **Title rule:** with no `paywall_title_prefix`/`suffix`, the title is "Unlock <app>".
+- **`paywall_cta_text`** accepts `{trial}`/`{recurring}`.
+- **Admin preview and form:** mirrored.
+- **Maestro:** `onboarding.yaml` asserts "Pay Now", "/month by UPI AutoPay" and no selector.
+- **Docs:** 08, 09, 10, `ADMIN_PANEL_GUIDE`, `MIXPANEL_EVENTS_GUIDE`, `TRANSLATIONS_REVIEW`.
+
+**Live change (owner's go-ahead):** deleted `app_config` rows `paywall_title_prefix`='1-Day' and `paywall_title_suffix`='Trial' (both public). They were DELETED, not blanked: every released app version falls back to its built-in '1-Day'/'Trial' when a row is missing (checked in commits 03e91a3, bb2ef68, 5cc6768, 094d82d), while a blank row would hide its title. Restore: `insert into public.app_config (key,value,is_public) values ('paywall_title_prefix','1-Day',true),('paywall_title_suffix','Trial',true);`. No `webview_sources` row sets a title or CTA.
+**Found, not changed:** live `cashfree_recurring_amount` is now **499** (it was 299 on 2026-12-16). Payment records switch from 299 to 499 at about 06:00 UTC on 2026-12-17. Checkout builds its plan from the same row, so the price shown and the price charged agree. Asked the owner whether this was intended.
+**Verified:**
+- `flutter analyze` clean; 401 Flutter tests; admin preview 30.
+- On the test phone (test-mode build seeded with the live public rows): the paywall in all 8 languages, and Maestro `onboarding`.
+- Release build back on the phone; Maestro `review_account` passed against live.
+
+**Docs updated:** this entry, `AGENT_CONTEXT.md`.
+
+## 2026-12-17 — Number-only sign-in switch deployed (switch still ON = codes as before)
+
+**Request:** "deploy the function and database migration but before that make sure nothing else change in production".
+**Checked first:**
+- `db push` would also have pushed the unrelated on-demand migration `20261216120000`.
+- The live `phone-login` (downloaded) differs from ours only by the `number` action and the moved account lookup. `app_config.ts` gains only on-demand helpers it doesn't call.
+- Live state matched the migration's assumptions: the constraint name; sessions only `otp`/`test`/`exchange` (1,178); `phone_login_cleanup()` the same apart from the added line; none of the new objects or rows existed.
+
+**Done:**
+- Migration `20261217120000` applied ALONE, in one transaction (`supabase db query --linked -f`, wrapped in begin/commit), then recorded with `supabase migration repair --status applied 20261217120000`.
+- `phone-login` deployed as v6 (`deno check` first).
+
+**Verified live:**
+- Rows: `login_otp_required` = `true` (public), the limits 30 / 5000 (private).
+- `login_attempts` has RLS on; anon and authenticated have no access; the check allows `number`.
+- Smoke tests:
+  - GET → 405;
+  - `number` with any number → 409 `otp_required` (switch on), the review number → 409, a bad number → 400 `invalid_phone`, an unknown action → 400;
+  - 0 attempts recorded.
+- Maestro `review_account` on the test phone passed against live, through `send`/`verify` and the moved account lookup.
+- Real users kept signing in with codes (12 `otp` sessions in 10 minutes).
+- No other function changed version; `20261216120000` is still NOT applied.
+
+**Next for the owner:** set `login_otp_required` to `false` to turn on number-only sign-in. Only the app built from this code shows "Continue"; app versions already out keep asking for a code.
+**Note:** remote history now has `20261217` before `20261216`, so pushing the on-demand migration later needs `supabase db push --include-all` (it applies only that one).
+**Docs updated:** this entry, `AGENT_CONTEXT.md`.
+
+## 2026-12-17 — Backend switch: sign in with the mobile number alone (no OTP), like PDF AI
+
+**Request:** "add the backend config to on or off otp verification ... user can be login without otp verification just entering mobile number i already done this in PDF AI app"; then "keep it same as PDF AI, no middle option".
+**Changes:** ported from SpacePdf (`login_otp_required`, DESIGN §2.3).
+- **Migration `20261217120000_login_by_number.sql`** (not pushed):
+  - rows `login_otp_required` (public, seeded `true`, i.e. today's behaviour), `phone_login_number_ip_per_hour` (30) and `phone_login_number_new_per_hour` (5000);
+  - table `login_attempts` (no phone, no user; service role only);
+  - function `phone_login_number_attempt` (one lock over the counts and the insert);
+  - `login_sessions.method` allows `number`;
+  - cleanup extended.
+- **New `phone-login` action `number`** (`_shared/phone_login_number.ts`), with account lookup shared with `verify` (`_shared/phone_login_account.ts`):
+  - the review number and the test phones always get 409 `otp_required`;
+  - any value but the word `false` means a code is required.
+- **App:**
+  - `RemoteConfig.loginOtpRequired`;
+  - the phone screen's button says Continue (`continueLabel`) when the switch is off;
+  - `PhoneLogin.signInWithNumber` falls back to the code screen on `otp_required`, `invalid_request` (an older server), `network_limit` or `busy`;
+  - the review number is always routed to its code.
+- **Analytics:** `OTP Verified`/`OTP Verify Failed` gain `method` (`otp`/`number`); Firebase uses `phone_number` for a number sign-in.
+- **Admin preview:** mirrors the switch.
+- **Maestro:** `review_account.yaml` taps the button by id.
+- **Docs:** 03, 07 (accepted risk), 08, 09, 10, Mixpanel guide.
+
+**Review:** a security review found no critical or high issues; the review number cannot get in without its code in any format, and the switch fails safe. MEDIUM fixed: a limit refusal now falls back to the code screen instead of locking out users who share a carrier address. LOW, left as is: a missing network address shares one bucket (Supabase always sets it); a failed account creation still counts toward the limits; one lock serialises number sign-ins.
+**Verified:**
+- `flutter analyze` clean; 396 Flutter tests; 287 Deno tests; `deno check` on all functions; admin preview 28 pass.
+- The migration ran twice and a SQL test passed on a local Postgres (rolled back).
+- Maestro `review_account` passed on the test phone (release build, live backend, switch absent, so the code path).
+
+**Not verified:** a number sign-in against a server (not deployed).
+**Owner, to switch it on:**
+1. Push the migration.
+2. `deno check`, then deploy `phone-login`.
+3. Set `login_otp_required` to `false`.
+
+To switch it off: set it to `true` (no release needed).
+**Docs updated:** listed above, plus this entry and `AGENT_CONTEXT.md`.
+
+## 2026-12-16 — Phone test of the 8-language app; three layout fixes
+
+**Request:** "first test everything on connected phone" (test phone SM-M127G, 720×1600, 360 dp).
+**Tested on the phone:**
+- **Release build installed as an update** over a release 1.0.9 that was signed in on the live paywall.
+  - No language screen; Hindi by default.
+  - While loading: spinner, Try Now disabled.
+  - Then `my_plan` (not deployed) failed over to today's ₹3 / ₹299 monthly display with the Hindi AutoPay sentence.
+  - The live English rows `paywall_features` (and the title) override the translations, as designed.
+- **Fresh install (data cleared), release build, live backend:**
+  - Language screen first.
+  - Mobile-number screen in all 8 languages.
+  - Review number in Tamil: code screen, home, a real plan from live `house-generate` with Tamil room names and the engineer note, then the cost.
+  - Settings → Language → Malayalam switches the whole app at once (Settings, home, History, the saved plan).
+  - The plan drawn in all 8 languages.
+- **Test-mode debug build (after uninstalling the release; owner agreed):**
+  - Paywall in all 8 languages, with the test-mode notice.
+  - Simulated payment in Malayalam: the processing screen, then home.
+  - Maestro `review_account` and `onboarding` both pass.
+
+**Found and fixed (tests first):**
+1. **Plan drawing broke long words mid-word** (Tamil, Malayalam). New `roomLabelFontSize` in `naksha_view.dart` shrinks the room-name font until the longest word fits (min 5.5); test `test/naksha_label_test.dart`. Re-checked on the phone in all 8 languages.
+2. **Try Now was cut with "…"** in Telugu, Tamil and Malayalam. The label now shrinks to fit (`FittedBox` scaleDown, padding 20) in `paywall_screen.dart`. The admin preview is mirrored: `.fit` plus `fitText()` in `preview.js`, `.cta` padding 20 and max 50 % (not viewed in a browser). Tests in `language_paywall_flow_test.dart` (te/ta/ml/kn at 360 dp). Re-checked on the phone.
+3. **Malayalam "Standard" broke inside its build-quality segment.** The label now shrinks to one line (`house_home_screen.dart`); test in `house_flow_test.dart`.
+
+**Flow fix:** `onboarding.yaml` asserted the make-plan button visible without scrolling; it is below the fold at 360 dp, so the flow now scrolls to it. This was a flow mistake, not an app one.
+**Not tested on the phone:**
+- The weekly/on-demand paywall: the server is not deployed and test mode always shows legacy; covered by widget tests.
+- A real SMS or a real payment.
+
+**Left on the phone:** a release build of this uncommitted code (1.0.10, versionCode 11), signed out. The earlier signed-in account must sign in again by SMS.
+**Verified:** `flutter analyze` clean; 380 Flutter tests; admin preview 27 pass; Maestro 2/2 on the phone.
+**Docs updated:** this entry, `AGENT_CONTEXT.md`.
+**Follow-ups:**
+- Bump the version before any release. This code shares 1.0.10+11 with the QA-checked bundle (sha256 `a0e49424…`, still intact) that is ready for Play.
+- Optional: the language screen's title and button could follow the tapped card (Kisan Bhai's do not).
+
+## 2026-12-16 — On-demand weekly/monthly mandates and an 8-language app built (not deployed, not released)
+
+**Request:** "yes start building both parts" of `docs/ON_DEMAND_AND_WEEKLY_PLAN.md`.
+**Changes:**
+- **Server (Part A):** on-demand engine ported from Clean Wire, period-aware.
+  - Code: `_shared/plan_scheme.ts`, `on_demand.ts`, `debit_retry.ts`, `on-demand-debits`.
+  - Migration `20261216120000_on_demand_weekly.sql`: tables, views, the `my_plan` RPC, `webview_sources.plan_period`, a cron job and settings rows, all off. `monthly_amount` is blank, so it follows `cashfree_recurring_amount`; `weekly_amount` is 499.
+  - Checkout guard: `shown_period`/`shown_amount` must match the server's plan, else 409 `plan_changed`. With no `shown_period`, today's PERIODIC path runs unchanged.
+  - Webhook and verify record on-demand payments by period, once.
+  - `verify-cashfree-subscription` refuses another user's mandate (403 `not_owner`; this hole predated the work).
+  - The webhook signature is now compared in constant time.
+- **App (Part B):**
+  - Kisan Bhai-style language screen first on a fresh install. 8 languages, ARB `gen-l10n` (`lib/l10n`, 208 keys), `app_language_v1`, the old `house_language_v1` migrated, Settings uses the same screen.
+  - Per-language paywall rows `<key>_<code>`; weekly/monthly AutoPay sentences by period.
+  - `fetchMyPlan` (2 tries, then the legacy display); the paywall sends `shown_period`/`shown_amount`/`language` only for an on-demand plan; 409 `plan_changed` shows a message and refetches.
+  - New event `Language Selected`; `House Language Changed` removed; `plan_period`/`language` on paywall and checkout events.
+  - Admin preview and form mirrored (`plan_period`, language and plan pickers).
+  - Maestro flows tap `language_card_en`, then `language_continue`.
+  - `docs/TRANSLATIONS_REVIEW.md` for native-speaker review.
+
+**Why:** owner's decisions D-1 to D-7 (see the plan).
+**Verified:**
+- `flutter analyze`: clean.
+- `flutter test`: 372 pass.
+- Deno `_shared`: 266 pass.
+- `deno check`: all 9 functions clean.
+- Admin preview: 27 pass (`deno test --allow-read admin/preview/resolve.test.js`).
+- Maestro `check-syntax`: OK on both flows.
+- Debug test-mode APK builds.
+- The migration ran twice cleanly, and `supabase/tests/my_plan.sql` passed, on a local Postgres container.
+
+Two reviews (security on the server, Flutter on the app) found nothing critical. All HIGH and MEDIUM findings are fixed:
+- the mandate-owner check;
+- the legacy `shown_*` guard;
+- blank `monthly_amount`;
+- the ladder ignores stale declines and has a month span;
+- amounts rounded to 2 decimals;
+- `search_path` includes `pg_temp`;
+- the cron secret is checked first;
+- a final Cashfree read before `timed_out`;
+- the price is hidden while the plan reloads;
+- `my_plan` is retried once;
+- `intl` pinned.
+
+**Not verified:** anything on a phone, live, or with real money. Not deployed or pushed; the app is not released; nothing committed.
+**Docs updated:** the plan (status and "As built"), `10-analytics.md`, `MIXPANEL_EVENTS_GUIDE.md`, `03-app-flow.md`, `06-conventions.md`, `08-e2e-testing.md`, `09-deep-link-onboarding.md`, new `TRANSLATIONS_REVIEW.md`, `AGENT_CONTEXT.md`, this entry.
+**Follow-ups:**
+- Native-speaker check of the translations.
+- The owner's switch-on steps (plan section 8).
+- Version bump and release 1.0.11.
+- Owner's calls: a ₹1 ladder try buys a full period; mandate rows are deleted with the user; a plain English paywall row beats the translations.
+- The overdue-debit alert is not built.
+
+## 2026-12-16 — Plan updated with the owner's decisions, 8 languages added (not built)
+
+**Request:** the owner answered D-1 to D-7: weekly ₹3 trial and then ₹499 a week, set from the backend; the same Cashfree account as Clean Wire, with controlled payments on; new users only; the retry ladder set from the backend; a language screen like Kisan Bhai's, with the paywall in the chosen language (all 8 of Kisan Bhai's languages); one plan on the paywall at a time; no server-side Firebase purchase.
+**Changes:** `docs/ON_DEMAND_AND_WEEKLY_PLAN.md` rewritten in two parts:
+- **A, server:** a new-user cut-off `new_plan_users_since` against `profiles.created_at`, as CashAlert does; the AutoPay sentence per period and per language; the guard now checks the period the app says it showed (`shown_period`), so old app versions always get monthly.
+- **B, app release 1.0.11:** a language screen before sign-in; every screen in ARB files (`gen-l10n`) in 8 languages; paywall rows per language with fallback; the admin preview mirrored.
+
+No code was changed.
+**Docs:** the plan, `AGENT_CONTEXT.md` current state, this entry.
+
+## 2026-12-16 — On-demand and weekly plan revalidated (not built)
+
+**Request:** recheck the plan against the requirements and make it the best way to do it.
+**Found:** 91 % of first monthly debits fail (59 of 65; trial to paid 8 %), so the retry ladder and a weekly price are the levers, and on-demand is what makes them possible (Clean Wire measured no gain from on-demand alone). Clean Wire (`../Clenio`) runs the same engine live, Cashfree only, in our code family, probably on the same Cashfree account; AutoPay Alert (the owner's reference) has the settings design but no proven debit; the paywall's price and AutoPay sentence already come from the backend, per source, in every app version out.
+**Changes:** `docs/ON_DEMAND_AND_WEEKLY_PLAN.md` rewritten: engine from Clean Wire, settings from AutoPay Alert (one `plan_period` switch plus presets copied by a trigger), weekly timing from CashAlert; no app release needed; a server guard against weekly charges shown as monthly; decisions D-1 to D-7; estimate 2–3 days.
+**Docs:** the plan, this entry.
+
 ## 2026-12-16 — Plan for on-demand mandates and a weekly plan (not built)
 
 **Request:** confirm whether the plan period (monthly/weekly) is set from the backend and whether mandates are on-demand, like CashAlert; then write the plan.

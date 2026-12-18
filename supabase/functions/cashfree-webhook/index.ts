@@ -13,6 +13,7 @@ import {
   isExpiredStatus,
   markSubscriptionCancelled,
   markSubscriptionExpired,
+  onDemandCharge,
   recordSubscriptionPayment,
   resolvePaymentId,
   resolvePlanType,
@@ -24,6 +25,7 @@ import {
   trackUserEvent,
 } from "../_shared/mixpanel.ts";
 import { isFirstMonthlyPayment, trackMetaSubscribe } from "../_shared/meta_capi.ts";
+import { findOnDemandMandate } from "../_shared/on_demand.ts";
 
 const FN = "cashfree-webhook";
 
@@ -128,9 +130,26 @@ Deno.serve(async (req) => {
 
     logPayment(FN, "event", { eventType, subscriptionId, userId, mandateOnProfile });
 
-    const amount = parseAmount(payload.data?.payment_amount, config.cashfreeRecurringAmount);
-    const planType = resolvePlanType(payload.data?.payment_type, amount, config);
     const paymentId = resolvePaymentId(payload.data ?? {}, subscriptionId, eventType);
+    // An ON_DEMAND mandate (on_demand_mandates) is recorded by its own period and at what was taken;
+    // on-demand-debits records the same debit under the same payment id, so whoever comes first
+    // records it once. null: a PERIODIC mandate, handled exactly as before.
+    const mandate = eventType.startsWith("SUBSCRIPTION_PAYMENT_")
+      ? await findOnDemandMandate(serviceClient, subscriptionId)
+      : null;
+    const charge = mandate
+      ? onDemandCharge(
+        mandate,
+        paymentId,
+        payload.data?.payment_type,
+        parseAmount(payload.data?.payment_amount, Number.NaN),
+        config,
+      )
+      : null;
+    const amount = charge?.amount ?? parseAmount(payload.data?.payment_amount, config.cashfreeRecurringAmount);
+    const planType = charge?.planType ?? resolvePlanType(payload.data?.payment_type, amount, config);
+    // Only on-demand events carry the period, so a PERIODIC event's properties stay as they were.
+    const periodProperty = mandate ? { plan_period: mandate.period } : {};
 
     // Read before the payment is recorded, so it is the one before this.
     const previousStatus = eventType.startsWith("SUBSCRIPTION_PAYMENT_")
@@ -141,7 +160,9 @@ Deno.serve(async (req) => {
       eventType === "SUBSCRIPTION_PAYMENT_SUCCESS" &&
       payload.data?.payment_status?.toUpperCase() === "SUCCESS"
     ) {
-      const recordedAmount = planType === "trial"
+      const recordedAmount = charge
+        ? charge.amount
+        : planType === "trial"
         ? config.cashfreeTrialAmount
         : config.cashfreeRecurringAmount;
       const { inserted } = await recordSubscriptionPayment(serviceClient, {
@@ -152,6 +173,7 @@ Deno.serve(async (req) => {
         amount: recordedAmount,
         planType,
         status: "success",
+        mandate,
       });
       logPayment(FN, "payment_success_recorded", { userId, subscriptionId, planType, inserted });
       // Only a payment recorded now: a repeated webhook must not count twice.
@@ -167,14 +189,17 @@ Deno.serve(async (req) => {
             amount: recordedAmount,
             currency: "INR",
             via: "webhook",
+            ...periodProperty,
           },
         });
         // Meta's Subscribe, once per user: their first successful monthly debit only, never a
         // renewal. The trial is reported from the app itself, as StartTrial (AnalyticsChannel.kt).
         // The value is what Cashfree charged (the price is set in the backend), with the
         // configured amount when Cashfree sent none.
+        // The on-demand daily test cycle (a test phone) is not a subscriber gained.
         if (
           planType === "monthly" &&
+          mandate?.cadence !== "test_daily" &&
           await isFirstMonthlyPayment(serviceClient, userId, paymentId) === true
         ) {
           await trackMetaSubscribe(FN, {
@@ -195,10 +220,11 @@ Deno.serve(async (req) => {
         phone,
         paymentId,
         cashfreeSubscriptionId: subscriptionId,
-        amount: config.cashfreeRecurringAmount,
+        amount: charge ? charge.amount : config.cashfreeRecurringAmount,
         planType,
         status: "failed",
         expireProfileOnFailure: mandateOnProfile,
+        mandate,
       });
       logPayment(FN, "payment_failed_recorded", { userId, subscriptionId, planType, inserted }, "warn");
       if (inserted) {
@@ -210,11 +236,14 @@ Deno.serve(async (req) => {
           properties: {
             payment_type: paymentTypeFor(planType, previousStatus),
             plan_type: planType,
-            amount: planType === "trial"
+            amount: charge
+              ? charge.amount
+              : planType === "trial"
               ? config.cashfreeTrialAmount
               : config.cashfreeRecurringAmount,
             currency: "INR",
             via: "webhook",
+            ...periodProperty,
           },
         });
       }

@@ -4,13 +4,21 @@ import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import com.spacewire.evos.analytics.AnalyticsChannel
 import com.spacewire.evos.payments.PaymentsChannel
+import com.spacewire.evos.smscode.SmsCodeChannel
+import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var smsCode: SmsCodeChannel? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Fills in the sign-in code from the SMS, for
+        // lib/services/sms_code_service.dart.
+        smsCode = SmsCodeChannel.register(this, flutterEngine.dartExecutor.binaryMessenger)
 
         // Starts Mixpanel and the Facebook SDK, and answers
         // lib/services/analytics.dart.
@@ -30,6 +38,19 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        smsCode?.dispose()
+        smsCode = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    @Deprecated("Activity result API; FlutterActivity is not a ComponentActivity")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (smsCode?.onActivityResult(requestCode, resultCode, data) == true) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun fetchInstallReferrer(result: MethodChannel.Result) {

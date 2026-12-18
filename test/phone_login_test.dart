@@ -256,6 +256,100 @@ void main() {
     });
   });
 
+  group('signing in with the number alone', () {
+    test('asks once, with no code, and saves the session it gets', () async {
+      function.reply(sessionBody(
+        expiresAt: now.add(const Duration(hours: 1)),
+        isNewUser: true,
+      ));
+      final PhoneLogin phoneLogin = login();
+
+      final SignInResult? result = await phoneLogin.signInWithNumber(phone);
+
+      expect(function.requests.single, <String, Object?>{
+        'action': 'number',
+        'phone': phone,
+        'app_version': '1.0.8',
+      });
+      expect(result?.userId, 'user-1');
+      expect(result?.isNewUser, isTrue);
+      expect(phoneLogin.isSignedIn, isTrue);
+      expect(await phoneLogin.requireAccessToken(), 'access-1');
+    });
+
+    test('otp_required, or a server that does not know the action, is null: '
+        'a code is asked for instead, and nothing is saved', () async {
+      function
+        ..reply(const PhoneLoginRefusal(409, 'otp_required'))
+        ..reply(const PhoneLoginRefusal(400, 'invalid_request'))
+        // A network address over its hour (thousands of phones share one
+        // carrier address) or the new-account cap: the code path, which has
+        // limits of its own, rather than shutting the user out.
+        ..reply(const PhoneLoginRefusal(429, 'network_limit'))
+        ..reply(const PhoneLoginRefusal(429, 'busy'));
+      final PhoneLogin phoneLogin = login();
+
+      expect(await phoneLogin.signInWithNumber(phone), isNull);
+      expect(await phoneLogin.signInWithNumber(phone), isNull);
+      expect(await phoneLogin.signInWithNumber(phone), isNull);
+      expect(await phoneLogin.signInWithNumber(phone), isNull);
+      expect(phoneLogin.isSignedIn, isFalse);
+    });
+
+    test('other refusals are the same failures as asking for a code',
+        () async {
+      function
+        ..reply(const PhoneLoginRefusal(400, 'invalid_phone'))
+        ..reply(const PhoneLoginRefusal(403, 'disabled'))
+        ..reply(const PhoneLoginRefusal(403, 'account_blocked'))
+        ..reply(const PhoneLoginRefusal(409, 'something_else'));
+      final PhoneLogin phoneLogin = login();
+
+      Future<BackendFailure> failure() async {
+        try {
+          await phoneLogin.signInWithNumber(phone);
+        } on BackendFailure catch (failure) {
+          return failure;
+        }
+        fail('expected a failure');
+      }
+
+      expect((await failure()).kind, BackendError.invalidPhone);
+      expect((await failure()).kind, BackendError.server);
+      expect((await failure()).code, 'account_blocked');
+      expect((await failure()).kind, BackendError.server);
+      expect(phoneLogin.isSignedIn, isFalse);
+    });
+
+    test('a number outside India is not sent', () async {
+      await expectLater(
+        login().signInWithNumber('+14155550100'),
+        throwsA(isA<BackendFailure>().having((BackendFailure f) => f.kind,
+            'kind', BackendError.countryNotSupported)),
+      );
+      expect(function.requests, isEmpty);
+    });
+
+    test('a sign-out while the server answers wins: nothing is saved',
+        () async {
+      function.reply(sessionBody(expiresAt: now.add(const Duration(hours: 1))));
+      final PhoneLogin phoneLogin = login();
+      function.hold = Completer<void>();
+
+      final Future<SignInResult?> signIn = phoneLogin.signInWithNumber(phone);
+      await pumpEventQueue();
+      await phoneLogin.signOut();
+      function.hold!.complete();
+
+      await expectLater(
+        signIn,
+        throwsA(isA<BackendFailure>().having(
+            (BackendFailure f) => f.kind, 'kind', BackendError.signedOut)),
+      );
+      expect(store.loadSession(), isNull);
+    });
+  });
+
   group('the access token', () {
     test('a fresh one is handed out without asking the server', () async {
       await saveOwnSession(expiresAt: now.add(const Duration(minutes: 30)));

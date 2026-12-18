@@ -2,6 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../l10n/app_localizations.dart';
+
 const String _websiteBase = 'https://subtle-sopapillas-a755d8.netlify.app';
 
 /// The live legal pages, shared by the sign-in screen and the About sheet.
@@ -32,7 +34,8 @@ TextStyle legalLinkStyle(ThemeData theme, {TextStyle? base}) {
 }
 
 /// "By continuing, you agree to our Terms of Service and Privacy Policy."
-/// with the two names tappable, under the sign-in button.
+/// with the two names tappable, under the sign-in button. In five parts
+/// (lead, terms, and, privacy, tail) so a language can put the verb last.
 class LegalConsentText extends StatefulWidget {
   const LegalConsentText({super.key});
 
@@ -61,6 +64,7 @@ class _LegalConsentTextState extends State<LegalConsentText> {
       height: 1.5,
     );
     final TextStyle link = legalLinkStyle(theme, base: plain);
+    final AppLocalizations l = AppLocalizations.of(context);
     return Semantics(
       container: true,
       identifier: 'legal_consent_text',
@@ -68,19 +72,19 @@ class _LegalConsentTextState extends State<LegalConsentText> {
         TextSpan(
           style: plain,
           children: <InlineSpan>[
-            const TextSpan(text: 'By continuing, you agree to our '),
+            TextSpan(text: l.legalConsentLead),
             TextSpan(
-              text: 'Terms of Service',
+              text: l.termsOfService,
               style: link,
               recognizer: _terms,
             ),
-            const TextSpan(text: ' and '),
+            TextSpan(text: l.legalAnd),
             TextSpan(
-              text: 'Privacy Policy',
+              text: l.privacyPolicy,
               style: link,
               recognizer: _privacy,
             ),
-            const TextSpan(text: '.'),
+            TextSpan(text: l.legalConsentTail),
           ],
         ),
         textAlign: TextAlign.center,
@@ -107,20 +111,21 @@ class LegalLinkRow extends StatelessWidget {
     final TextStyle? plain = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
+    final AppLocalizations l = AppLocalizations.of(context);
     return Wrap(
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         _LegalLink(
           identifier: termsIdentifier,
-          title: 'Terms of Service',
+          title: l.termsOfService,
           uri: kTermsUri,
           style: legalLinkStyle(theme, base: plain),
         ),
         Text('  •  ', style: plain),
         _LegalLink(
           identifier: privacyIdentifier,
-          title: 'Privacy Policy',
+          title: l.privacyPolicy,
           uri: kPrivacyUri,
           style: legalLinkStyle(theme, base: plain),
         ),

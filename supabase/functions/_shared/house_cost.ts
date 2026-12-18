@@ -81,10 +81,16 @@ function roundTo(value: number, step: number): number {
   return Math.round(value / step) * step;
 }
 
-export function costOf(inputs: HouseInputs, rates: RateCard): Kharcha {
+/**
+ * The cost of building [inputs] at [rates]. [plannedSqft] is the plan's built-up area on all floors
+ * (rooms, passages, stairs, balconies, porch, parking; no open ground) when the plot has a plan;
+ * without one the whole plot is counted on every floor.
+ */
+export function costOf(inputs: HouseInputs, rates: RateCard, plannedSqft?: number): Kharcha {
   const storeys = inputs.upperFloors + 1;
-  // The plan fills the plot on every floor, so the cost is worked out on the same area.
-  const builtUpSqft = inputs.widthFt * inputs.lengthFt * storeys;
+  const builtUpSqft = plannedSqft !== undefined && plannedSqft > 0
+    ? Math.round(plannedSqft)
+    : inputs.widthFt * inputs.lengthFt * storeys;
   const ratePerSqft = rates[inputs.quality][inputs.scope];
   const total = roundTo(builtUpSqft * ratePerSqft, ROUND_TO_RUPEES);
 

@@ -1,123 +1,216 @@
-# On-demand mandates and a weekly plan: plan
+# On-demand mandates, a weekly plan, and an 8-language app: plan
 
-Status: **plan, 2026-12-16. Nothing built.** Every migration, deploy and `app_config` change needs
-the owner's go-ahead (AGENT_CONTEXT rule 17b). Ported from CashAlert (`../cash_alert`: T-143
-on-demand, T-152/153 retry ladder, T-159 weekly), where it runs in production; Reelo ran it first.
+Status: **built 2026-12-16 (both parts), reviewed, tested; NOT deployed, NOT pushed, NOT released, uncommitted.** Every migration, deploy and
+`app_config` change needs the owner's go-ahead (AGENT_CONTEXT rule 17b).
 
-Owner's request (2026-12-16): the plan's period (monthly or weekly) is set from the backend, like
-CashAlert, so a later switch from monthly to weekly needs no app release; and mandates are
-on-demand, like CashAlert.
+Owner's requests (2026-12-16):
+- The plan's period (monthly or weekly) and its prices are set from the backend, like AutoPay Alert.
+  The paywall shows one plan at a time.
+- Mandates are on-demand.
+- It applies to new users only; existing users stay as they are.
+- A language screen like Kisan Bhai's, with all 8 of its languages, and the paywall in the chosen
+  language.
 
-## 1. Today and the goal
+## 1. Why: what the numbers say
 
-| | Today (Ghar AI 1.0.10) | Goal |
+Read from production on 2026-12-16 (read-only):
+- 73 users have a paid ₹3 trial older than 2 days.
+- 65 of them reached their first ₹299 debit; **only 6 were paid** (59 failed).
+- So trial to paid is **8 %**.
+
+In the sister apps the usual reason is **insufficient funds** (Clean Wire: 14 of 15 failures). Two
+levers follow:
+1. **A retry ladder at lower amounts.** It needs on-demand mandates: Cashfree does not let us lower
+   the amount of a PERIODIC debit.
+2. **A weekly plan.**
+
+On-demand by itself does not raise conversion. Clean Wire measured 16.1 % on on-demand against
+14.7 % on PERIODIC, with a small sample.
+
+## 2. Decisions (owner, 2026-12-16)
+
+| # | Decision |
+|---|---|
+| D-1 | **Weekly ₹499 after a ₹3, 24 h trial.** Monthly stays ₹299. Every amount is a backend row, as today. |
+| D-2 | **Same Cashfree account as Clean Wire and Reelo**, with controlled subscription payments on. |
+| D-3 | **New users only.** An account created before the cut-off keeps today's PERIODIC monthly mandate for good: when it renews, lapses, comes back or updates the app. |
+| D-4 | **Retry ladder from the backend:** amounts, gaps and on/off are rows. |
+| D-5 | **A language screen like Kisan Bhai's, with its 8 languages:** Hindi, Hinglish, English, Marathi, Telugu, Tamil, Kannada, Malayalam. The whole app follows the choice: sign-in, the paywall (backend text per language) and the house screens. |
+| D-6 | **One plan on the paywall at a time:** the backend's `plan_period`. |
+| D-7 | **No server-side Firebase `purchase`.** |
+
+## 3. Part A: on-demand and weekly (server only)
+
+### Where the code comes from
+
+| Part | Source | Why |
 |---|---|---|
-| Mandate | `PERIODIC`: Cashfree debits ₹299 every month on its own schedule, from the plan `cashfree_plan_id` made in the Cashfree dashboard | `ON_DEMAND`: our server sends each pre-debit notice and takes each debit |
-| Period | Month, hard-coded: every paid debit opens one month (`monthlyEndsAt`), every non-trial debit is "monthly" | Month or week, read from the backend at checkout and **kept on the mandate for its whole life** |
-| A failed debit | Access ends; Cashfree's own retries only | Retried on a ladder of amounts (CashAlert: ₹299 ×3, then ₹199, ₹99, ₹11, 72 h apart; weekly ₹499, ₹299, ₹99, ₹11, ₹1, 24 h apart) |
-| Changing price or period | `app_config` rows, for amounts only; the period cannot change | `app_config` (and per install source, like Phase B pricing) for amount **and** period; applies to new checkouts only |
+| Debit engine: notice → debit → result, peak-hour waits, 6 h access buffer, ladder | **Clean Wire (`../Clenio`)**: `on-demand-debits`, `_shared/on_demand.ts`, `_shared/debit_retry.ts` | Live for new checkouts since 2026-11-13, ladder since 2026-11-20. Cashfree only. Same code family as ours. Same Cashfree account (D-2). |
+| Settings: one period switch, a price per period, a mandate keeps what it was approved at | **AutoPay Alert** (`paywall_plan`, `monthly_price_inr`, `weekly_price_inr`) | The design the owner named. Its own debit code is not used: no real debit has been seen there yet. |
+| Weekly timing and ladder: 24 h apart, within 7 days | **CashAlert** (T-159) | Live weekly rules. |
+| New users only: a cut-off time on the server | **CashAlert** (`new_scheme_users_since`) | Same rule, against `profiles.created_at`. |
 
-**Never affected:** every mandate already approved stays `PERIODIC` monthly and keeps being
-debited by Cashfree exactly as today. A Cashfree mandate cannot change type, and moving paying users
-to a new mandate would need them to approve again.
+### Who gets what
 
-## 2. Decisions needed before building
+- **Account created before `new_plan_users_since`** (blank means everyone is "existing"): today's
+  checkout, PERIODIC monthly ₹299, unchanged.
+- **Account created after it:** an ON_DEMAND mandate. Monthly or weekly from `plan_period`, the
+  period's price, and the ladder when it is on.
+- **Phones in `on_demand_test_phones`:** on-demand with a daily test cycle, whatever the cut-off.
+- **Existing mandates are never touched.** A Cashfree mandate cannot change type.
+- **A mandate keeps its period and price for life** (`on_demand_mandates`). Changing a row affects
+  later checkouts only.
 
-| # | Question | Recommendation |
-|---|---|---|
-| D-1 | Weekly price: ₹X every week (how much)? Trial still ₹3 for 24 h before it? | The owner's number. The rest assumes "₹X every 7 days after a ₹3, 24 h trial". |
-| D-2 | Who gets on-demand: every new checkout once switched on, or a percentage first? | The owner's test phone first (daily test cycle), then all new checkouts, monthly. |
-| D-3 | Who gets weekly when it is switched on: all new checkouts, a percentage, an install source? | A percentage of **new accounts only** (stable per user), the rest as the comparison group, ramped 5 → 10 → 25 → 50 %. Per install source as an option (the `webview_sources` overlay already exists). |
-| D-4 | Retry ladder: on, and with which amounts and gaps (monthly and weekly)? A paid lower try buys the whole period, as in CashAlert. | CashAlert's ladders, from `app_config` rows so they can be changed. Or off at first, to keep the first release smaller. |
-| D-5 | Paywall words for a weekly plan (Hindi and English)? | "₹3 today for the first 24 hours, then ₹X every week by UPI AutoPay. Cancel any time in your UPI app." Same rules as today: placeholders, never blank (rule 16). |
-| D-6 | App versions out today (1.0.10 and older) say "every month" on the paywall. May their users be given weekly? | **No.** Weekly only for app versions that show the period (the new release says so in the checkout request); older versions always get monthly. Otherwise a user would be charged weekly after reading "every month". |
-| D-7 | `plan_name` shown in UPI apps (now "Evos Premium Monthly")? | Rename with this work, e.g. "Ghar AI Monthly" / "Ghar AI Weekly". |
+### Settings (`app_config`; public = the app reads it)
 
-## 3. Design
+| Row | Meaning |
+|---|---|
+| `new_plan_users_since` | The cut-off time; set on switch-on day. Blank: no one is new. |
+| `plan_period` (public) | `month` or `week`: the one plan the paywall shows to new users. Also a `webview_sources` column, for one ad source. |
+| `monthly_amount`, `weekly_amount` (public) | Monthly seeded blank: it then follows `cashfree_recurring_amount` (₹299) with its per-source override. Weekly ₹499. |
+| `cashfree_trial_amount` (public) | ₹3, as today. |
+| `paywall_autopay_text_<period>_<lang>` (public) | The AutoPay sentence per period and language, with `{trial}`/`{recurring}`. |
+| `plan_name_month`, `plan_name_week` | Shown in UPI apps ("Ghar AI Monthly" / "Ghar AI Weekly"). |
+| `debit_retry_enabled`, `debit_retry_amounts_<period>`, `debit_retry_gap_hours_<period>` | The ladder (D-4). Missing or bad means off (Clean Wire's D24). |
+| `on_demand_test_phones`, `on_demand_debits_url`, `debit_cron_secret` | Test phones; the minute job. |
 
-### Settings (`app_config`, private unless noted)
+**How the paywall and the charge stay in step:**
+- The app shows the price and sentence that belong to the user's plan.
+- **Existing users and old app versions** keep reading today's rows: `cashfree_recurring_amount`,
+  `paywall_autopay_text`.
+- **New users on the new app version** read `plan_period` and its rows, in their language.
+- **Guard:** `create-cashfree-subscription` gives a weekly mandate only when the app's request
+  says it showed the weekly plan (`shown_period`, `shown_amount`, as CashAlert does). Otherwise it
+  gives monthly. So no one is charged weekly after reading "every month", and an old app version
+  (which never says so) always gets monthly.
 
-| Row | Meaning | Starts as |
-|---|---|---|
-| `on_demand_enabled` | `true`: new checkouts open `ON_DEMAND` mandates. `false`: `PERIODIC`, as today | `false` |
-| `on_demand_test_phones` | Phones that always get on-demand with the daily test cycle, whatever the switch | the owner's number |
-| `plan_period` (public) | `month` or `week` for new checkouts | `month` |
-| `weekly_percent` | Share of new accounts given weekly when `plan_period` is `week` | `0` |
-| `cashfree_weekly_amount` (public) | The weekly price | blank |
-| `on_demand_retry_*` | Ladder amounts and gaps, per period | as D-4 |
-| `on_demand_debits_url`, `debit_cron_secret` | For the minute job (below) | blank |
-
-The amount charged is decided on the server from these rows, never from the app, as now
-(`applySourcePricing`). The paywall reads the same rows, so the screen and the charge cannot drift.
-
-### Tables (service role only, RLS on, no policies, like `house_rates`)
-
-- `on_demand_mandates`: one row per on-demand mandate: id, user, `period` (`month`/`week`),
-  `amount` (the price it was opened at, never changed later), `cadence` (`test_daily`/`regular`),
-  created at.
-- `mandate_debits`: one row per debit: cycle, our payment id `<mandate>_d<cycle>`, the payment it
-  follows (unique: one debit per paid period, however often the job runs), amount, status
-  `planned → notified → executing → paid | failed | skipped`, next action time, notice and execution
-  ids, retry attempt.
-
-### Server
+### Server changes
 
 | Piece | Change |
 |---|---|
-| `_shared/on_demand.ts`, `_shared/debit_retry.ts` | Ported from CashAlert: when to notify, when to debit (24 h 5 min after the notice, NPCI's minimum), peak-hour retries, the ladder, access grace (6 h past the period, since the debit lands a little after it ends). Pure rules, tests first. |
-| `_shared/subscription.ts` | `planEndsAt` by period (`month` or `week`) plus grace for on-demand; the plan type from the mandate's row, not guessed from the amount. |
-| `create-cashfree-subscription` | Picks `PERIODIC` or `ON_DEMAND` and the period from the settings and the app's request; writes `on_demand_mandates` before calling Cashfree. Plan sent inline (`plan_type: ON_DEMAND`, maximum amount = the price). |
-| `on-demand-debits` (new) | Every minute: plan → notify → execute → read the result; records a paid debit like any payment and opens the next period; a failed one goes on the ladder or ends access. Uses Cashfree API `2026-01-01` (controlled notify/execute) for these calls only; the rest stays on `2025-01-01`. |
-| `cashfree-webhook` | Records on-demand debits by our payment id; period-aware access; Meta `Subscribe` stays "first paid debit, once per user" whatever the period; Mixpanel gets `plan_period`. |
-| `verify-cashfree-subscription` | Unchanged except period-aware access. |
-| Database job | `pg_cron` and `pg_net` turned on (this project has neither yet); one job a minute calls `on-demand-debits` with the secret, as CashAlert's `run_on_demand_debits` does. |
+| Migration | `pg_cron` and `pg_net`; `on_demand_mandates`, `mandate_debits` (Clean Wire's) with `period` and `amount`; `webview_sources.plan_period`; the rows above, all off. |
+| `_shared/on_demand.ts`, `debit_retry.ts` | Clean Wire's rules with their tests, made period-aware with CashAlert's weekly timing. |
+| `_shared/subscription.ts` | Access by `month`/`week`; the 6 h buffer on `profiles.subscription_ends_at` only (the ledger keeps the real period). |
+| `create-cashfree-subscription` | Cut-off check; PERIODIC or ON_DEMAND; period, amount and the guard; writes `on_demand_mandates` before calling Cashfree; inline ON_DEMAND plan capped at the period's price. |
+| `on-demand-debits` (new) | Clean Wire's job, every minute from `pg_cron`. Uses Cashfree API `2026-01-01` for the controlled calls only. Records paid debits itself, with Meta `Subscribe` (first paid debit, once per user) and Mixpanel `plan_period`. |
+| `cashfree-webhook`, `verify-cashfree-subscription` | Access by period; an on-demand debit recorded once, whoever sees it first. |
 
-### App (one release)
+## 4. Part B: language screen and 8 languages (app release 1.0.11)
 
-- The checkout request says the app can show a weekly plan (`supports_weekly: true`).
-- The paywall's price and AutoPay sentence use the period from the backend: `{period}` in
-  `paywall_autopay_text`, "every week" / "har hafte" defaults, and the admin preview mirrored
-  (rule 27).
-- Old app versions keep working unchanged: they never send `supports_weekly`, so they always get
-  monthly (on-demand or periodic, which they cannot tell apart).
+- **Language screen first**, before the mobile number, as Kisan Bhai's. Two cards a row with the
+  same pictures (`assets/images/languages`, the owner's), the title in the current language with
+  English under it, Continue pinned at the bottom. Reachable later from Settings, which replaces
+  today's Hindi/English chooser.
+- **Strings move to Flutter's ARB translation files** (`gen-l10n`), as in Kisan Bhai, for every
+  screen: sign-in, code, paywall, house form, plan, cost, history, Settings, About. Kisan Bhai's
+  translations are reused where the wording is the same. Hinglish uses English for Flutter's own
+  words, as Kisan Bhai does.
+- **The plan drawing's room names** follow the language. The server keeps sending room kinds
+  (`PlanRoom.type`), and the app names them (rule 33).
+- **AI wishes in any language:** the model gets the language, so a reply such as "changes not
+  possible" comes back in it.
+- **Paywall from the backend, per language:** each paywall row can have a `_<lang>` version
+  (`paywall_title_hi`, `paywall_features_ta` …). A blank one falls back to the plain row, then to
+  the app's own words. The admin preview is mirrored (rule 27).
+- **Language sent to the server** with the checkout and the plan requests, for the paywall guard
+  and the AI.
+- **Translations need checking by native speakers** before release, Hindi and Hinglish first. A
+  sheet of every string per language is produced for that.
+- The Maestro flows and the Play listing's screenshots change with the new first screen.
 
-## 4. Order of work
+## 5. Order of work
 
-Each step is safe on its own: until the switch rows are turned on, production behaves exactly as
-today.
+Each step leaves production as it is until a switch is turned on.
 
-1. **Decisions** D-1 to D-7.
-2. **Rules, tests first** (no deploy): port `on_demand.ts`, `debit_retry.ts`, period-aware
-   `planEndsAt`; Deno tests, CashAlert's included.
-3. **Migration** (go-ahead): `pg_cron`, `pg_net`, the two tables, the settings rows, all **off**.
-   Changes nothing for anyone.
-4. **Functions** (go-ahead per deploy): `create-cashfree-subscription` (on-demand only for
-   `on_demand_test_phones`), `on-demand-debits`, `cashfree-webhook`, `verify`. With the switches
-   off, live users see no change; checked with a dry run of `on-demand-debits`.
-5. **Owner's test cycle** (real money, small): the owner's phone in `on_demand_test_phones`
-   approves a ₹3 trial; the job notices 5 minutes after each payment and debits 24 h later, so one
-   renewal is seen in a day. Check: the notice reaches the UPI app, the debit is recorded, access is
-   extended, the next debit is planned, a declined debit is retried, revoking the mandate in the UPI
-   app stops it. Then the same with `plan_period = week`.
-6. **App release** with the period-aware paywall (and `supports_weekly`).
-7. **Monthly on-demand for all new checkouts** (`on_demand_enabled = true`). Watch a week: every
-   planned debit noticed, executed and recorded; failures follow the ladder.
-8. **Weekly ramp** (`plan_period = week`, `weekly_percent` 5 → 10 → 25 → 50), new accounts on the
-   new release only. Compare trial-to-paid and revenue per user with the monthly group.
+**Part A (server):**
+1. Port the rules and the job with their tests (Deno). No deploy.
+2. Migration, everything off (go-ahead).
+3. Deploy the functions (go-ahead each). A dry run of `on-demand-debits` shows nothing planned.
+4. **Owner's phone, real money.** The ₹3 trial, then the notice 5 min later, then the debit 24 h
+   later. Check:
+   - the notice shows in the UPI app;
+   - the debit is recorded, access extended and the next debit planned;
+   - a declined debit goes on the ladder;
+   - revoking the mandate in the UPI app stops it.
 
-## 5. Risks
+   Then the same on `week`.
+
+**Part B (app):**
+5. Language screen and ARB strings, all screens, tests. Translations out for checking.
+6. Release 1.0.11, staged.
+
+**Switch-on:**
+7. Set `new_plan_users_since` and `plan_period = month`: new users get on-demand monthly. Watch a
+   week.
+8. `plan_period = week` on one ad source, then for all new users, as the numbers decide.
+
+## 6. Risks
 
 | Risk | Guard |
 |---|---|
-| A debit for the wrong amount or period | Amount and period stored on the mandate at creation and never re-read; tests on every rule; the owner's test cycle before anyone else. |
-| Two debits for one period | `mandate_debits.source_payment_id` unique; our own payment id per cycle; Cashfree refuses a repeated id. |
-| The minute job stops (cron off, secret blank, function failing): **no renewals at all** | A daily check for planned debits overdue by more than an hour, logged and sent to the owner; runs visible in `cron.job_run_details`. `PERIODIC` mandates are unaffected. |
-| NPCI rules (24 h notice, peak-hour blocks 17:00–21:30) | CashAlert's proven rules; the access grace covers the delay. |
-| Switching back is partial | Turning `on_demand_enabled` off stops new on-demand mandates only; existing ones keep being debited by the job until cancelled. Same for weekly. |
-| Users charged weekly after reading "monthly" | D-6: weekly only for app versions that show it. |
+| Wrong amount or period debited | Stored on the mandate at approval and never re-read; tests; the owner's test cycle first. |
+| Two debits for one period | Unique `source_payment_id`; our payment id per cycle; Cashfree refuses a repeated id. |
+| The minute job stops, so no renewals | A daily check for debits overdue by more than an hour, sent to the owner; `cron.job_run_details`. PERIODIC mandates unaffected. |
+| Weekly charged after "every month" was shown | The `shown_period` guard; old apps always get monthly. |
+| Bad translation on the paywall: a legal and money risk | The AutoPay sentence and prices come from backend rows per language, checked by a native speaker; the app's own fallback is checked too. |
+| Switching back is partial | Off stops new on-demand or weekly mandates only; approved ones keep being debited until cancelled. |
 
-## 6. Estimate
+## 7. Estimate
 
-Server rules and functions with tests: 3–4 days. Owner's test cycle: 2–3 days of watching real
-debits (monthly, then weekly). App change and release: 1 day plus review. Then the switch-on and
-ramp over 2–3 weeks.
+- Part A: 2–3 days, then the owner's test cycle (2–3 days, monthly then weekly).
+- Part B: about 4–5 days for the language screen and moving every screen to 8 languages, plus the
+  time the native-speaker checks take.
+- The two parts can run side by side. Switch-on follows the 1.0.11 release.
+
+## 8. As built (2026-12-16)
+
+**Server (Part A)**
+- Code:
+  - `_shared/plan_scheme.ts` is the one plan rule; the SQL `my_plan` matches it.
+  - `_shared/on_demand.ts`, `_shared/debit_retry.ts`.
+  - `on-demand-debits` (header `x-cron-secret`, `verify_jwt = false`).
+- Migration `20261216120000_on_demand_weekly.sql`:
+  - tables `on_demand_mandates`, `mandate_debits`, no app access;
+  - views `on_demand_payments_due`, `on_demand_declined_debits`;
+  - `webview_sources.plan_period`;
+  - cron job `ghar-ai-on-demand-debits`, which does nothing while `on_demand_debits_url` or `debit_cron_secret` is blank;
+  - every row from section 3.
+- SQL check: `supabase/tests/my_plan.sql`, which rolls back.
+- `my_plan(p_install_source)` returns `{scheme, period, trial_amount, recurring_amount}`.
+- Checkout guard:
+  - With `shown_period`, a period or amount that differs from the server's plan (legacy included) answers 409 `plan_changed` and creates nothing.
+  - Without it, today's PERIODIC path runs unchanged.
+- `verify-cashfree-subscription` now refuses a mandate that is not the caller's (403 `not_owner`). This hole predated this work.
+- Ladder bounds:
+  - A decline more than 24 h old is never retried (`stale_decline`).
+  - A month ladder stops after steps × gap + 2 days; a week after 7 days.
+- Amounts round to 2 decimals.
+
+**App (Part B)**
+- Languages:
+  - Language screen `lib/screens/onboarding/language_screen.dart`, model `lib/models/app_language.dart`.
+  - Codes: `hi`, `hinglish`, `en`, `mr`, `te`, `ta`, `kn`, `ml`.
+  - Saved as `app_language_v1`.
+  - 208 ARB keys a language (`lib/l10n/`).
+- Per-language paywall rows: `<key>_<code>` for every `paywall_*` key and `login_slide_titles`. Order: language row, then plain row, then the app's own words.
+- AutoPay sentence by period:
+  - Weekly: `paywall_autopay_text_week[_<code>]`. It never falls back to the monthly wording.
+  - Monthly: `paywall_autopay_text_month[_<code>]`, then `paywall_autopay_text[_<code>]`.
+- Plan lookup and price display:
+  - `fetchMyPlan` is tried twice (6 s cap, 1 s apart), then falls back to the legacy display. That is money-safe, because checkout then sends no `shown_*` and the server opens today's monthly mandate.
+  - Price, sentence and Try Now stay hidden while the plan loads or reloads.
+- Translations: `docs/TRANSLATIONS_REVIEW.md` lists every string for native-speaker review (9 MONEY rows).
+
+**Owner's calls left as built**
+- A paid ladder try of any amount buys a full period.
+- Mandate rows are deleted with the user.
+- Per-language paywall rows must be `is_public`. A plain English row (for example the live `paywall_features`) beats the app's translations until per-language rows are filled.
+
+**Before switch-on, in order (each needs the owner's go-ahead)**
+1. Cashfree: controlled subscription payments (API `2026-01-01`) on.
+2. Push the migration, then run `supabase db query --linked -f supabase/tests/my_plan.sql` (silent on success).
+3. Deploy `on-demand-debits`, `create-cashfree-subscription`, `cashfree-webhook`, `verify-cashfree-subscription`, `admin-source-config` (`deno check` first).
+4. Set `debit_cron_secret` (random), then `on_demand_debits_url`.
+5. Test-phone cycle, monthly then weekly (real money).
+6. Native-speaker check of the translations; release the app (1.0.11).
+7. Ladder rows, then `new_plan_users_since`.

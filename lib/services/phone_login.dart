@@ -218,22 +218,67 @@ class PhoneLogin {
         'code': code,
         if (_appVersion != null) 'app_version': _appVersion,
       });
-      final LoginSession? session = LoginSession.fromResponse(body);
-      if (session == null) throw const BackendFailure(BackendError.server);
-      // Signed out while the server was answering: that is newer, and
-      // reporting a sign-in with no session saved would strand the caller.
-      if (generation != _generation) {
-        throw const BackendFailure(BackendError.signedOut);
-      }
-      await _store.saveSession(session.encode());
+      final SignInResult result = await _signedIn(body, generation);
       _challenges.remove(phoneE164);
-      return SignInResult(
-        userId: session.userId,
-        isNewUser: body['is_new_user'] == true,
-      );
+      return result;
     } on PhoneLoginRefusal catch (refusal) {
       throw BackendFailure(_verifyError(refusal), code: refusal.code);
     }
+  }
+
+  /// Signs in with the number alone, no code (the server's switch
+  /// `login_otp_required` is off; owner's decision 2026-12-17). Null when the
+  /// server wants a code instead: `otp_required` (the switch is on, or the
+  /// number is the review number or a test phone), or `invalid_request` (a
+  /// server that does not know this action yet). The caller then sends one.
+  Future<SignInResult?> signInWithNumber(String phoneE164) async {
+    if (!phoneE164.startsWith(_indiaPrefix)) {
+      throw const BackendFailure(BackendError.countryNotSupported);
+    }
+    final int generation = _generation;
+    try {
+      final Map<String, Object?> body = await _ask(<String, Object?>{
+        'action': 'number',
+        'phone': phoneE164,
+        if (_appVersion != null) 'app_version': _appVersion,
+      });
+      return await _signedIn(body, generation);
+    } on PhoneLoginRefusal catch (refusal) {
+      if (_wantsCode(refusal)) return null;
+      // invalid_phone, disabled, account_blocked: the same answers, and the
+      // same messages, as asking for a code.
+      throw BackendFailure(_sendError(refusal), code: refusal.code);
+    }
+  }
+
+  /// Refusals that mean "sign in with a code instead": the switch is on (or
+  /// the review number), the server is older than the action, or a limit of
+  /// the number path was reached. Thousands of phones can share one carrier
+  /// address, so a limit must not shut a real user out; the code path has
+  /// limits of its own.
+  static bool _wantsCode(PhoneLoginRefusal refusal) =>
+      (refusal.status == 409 && refusal.code == 'otp_required') ||
+      (refusal.status == 400 && refusal.code == 'invalid_request') ||
+      (refusal.status == 429 &&
+          (refusal.code == 'network_limit' || refusal.code == 'busy'));
+
+  /// Saves the session in a sign-in reply ([verifyCode], [signInWithNumber]).
+  Future<SignInResult> _signedIn(
+    Map<String, Object?> body,
+    int generation,
+  ) async {
+    final LoginSession? session = LoginSession.fromResponse(body);
+    if (session == null) throw const BackendFailure(BackendError.server);
+    // Signed out while the server was answering: that is newer, and
+    // reporting a sign-in with no session saved would strand the caller.
+    if (generation != _generation) {
+      throw const BackendFailure(BackendError.signedOut);
+    }
+    await _store.saveSession(session.encode());
+    return SignInResult(
+      userId: session.userId,
+      isNewUser: body['is_new_user'] == true,
+    );
   }
 
   /// A token the server accepts now. Throws [BackendError.signedOut] when

@@ -16,7 +16,7 @@ const BASIC = [
   { key: "cashfree_trial_amount", label: "Trial price (today)", type: "price", screen: "paywall", part: "price", help: "Taken today, for the first 24 hours." },
   { key: "cashfree_recurring_amount", label: "Monthly price", type: "price", screen: "paywall", part: "price", help: "Charged every month after the trial." },
   { key: "paywall_subtitle", label: "Short tagline", type: "text", screen: "paywall", part: "subtitle", help: "One line under the paywall heading. Optional." },
-  { key: "paywall_cta_text", label: "Button text", type: "text", screen: "paywall", part: "cta", help: 'The main button, e.g. "Try Now".' },
+  { key: "paywall_cta_text", label: "Button text", type: "text", screen: "paywall", part: "cta", help: 'The one pay button. {trial} becomes today\'s price, e.g. "Pay Now {trial}". Blank uses the app\'s own.' },
 ];
 
 // Advanced, under an expander. `sub` = a subheading; `special` = a custom block.
@@ -24,15 +24,15 @@ const ADVANCED = [
   { sub: "Branding" },
   { key: "paywall_accent_color", label: "Highlight colour", type: "color", screen: "paywall", part: "accent", help: "The price pill, the big price and the icons. Blank uses the brand colour." },
   { sub: "Paywall heading" },
-  { key: "paywall_title_prefix", label: "Heading — first part", type: "text", screen: "paywall", part: "heading", help: 'e.g. "1-Day".' },
+  { key: "paywall_title_prefix", label: "Heading — first part", type: "text", screen: "paywall", part: "heading", help: 'e.g. "1-Day". Leave this and the last part blank for the app\'s own "Unlock <app name>".' },
   { key: "paywall_title_badge", label: "Heading — pill", type: "text", screen: "paywall", part: "heading", help: "Blank shows no pill: the price stands under the title." },
-  { key: "paywall_title_suffix", label: "Heading — last part", type: "text", screen: "paywall", part: "heading", help: 'e.g. "Trial".' },
+  { key: "paywall_title_suffix", label: "Heading — last part", type: "text", screen: "paywall", part: "heading", help: 'e.g. "Trial". Blank with the first part blank too: "Unlock <app name>".' },
   { sub: "Trust & social proof" },
   { key: "paywall_rating_value", label: "Rating", type: "text", screen: "paywall", part: "rating", help: "e.g. 4.6. Blank hides the rating." },
   { key: "paywall_rating_caption", label: "Rating caption", type: "text", screen: "paywall", part: "rating", help: "Text beside the rating." },
   { key: "paywall_social_proofs", label: "Social proof lines", type: "text", screen: "paywall", part: "social", help: "Short lines that rotate every 3 seconds under the price. Separate several with a | ." },
   { key: "paywall_social_proof_icon", label: "Social proof icon", type: "icon", fallback: "auto_awesome", screen: "paywall", part: "social", help: "Pick an icon or paste an image link. Default is a sparkle." },
-  { sub: "Features (the icons row on the paywall)" },
+  { sub: "Features (not shown on the paywall since 2026-12-17; kept for older app versions)" },
   { special: "features" },
   { sub: "Preview media" },
   { key: "paywall_preview_image_url", label: "Preview image", type: "image", screen: "paywall", part: "media", help: "Image on the paywall (https). Also the video's poster." },
@@ -41,12 +41,13 @@ const ADVANCED = [
   { sub: "Options" },
   { key: "paywall_show_strike_price", label: "Strike through the monthly price", type: "bool3", screen: "paywall", part: "price", help: "Show the monthly price crossed out next to the trial price." },
   { sub: "Payment wording" },
-  { key: "paywall_autopay_text", label: "Auto-pay sentence", type: "longtext", screen: "paywall", part: "autopay", help: "Use {trial} and {recurring} where the prices should appear." },
-  { key: "paywall_upi_select_text", label: "UPI chooser label", type: "text", screen: "paywall", part: "upi-select", help: "Shown in the bottom bar only when the phone has no UPI app." },
+  { key: "paywall_autopay_text", label: "Auto-pay sentence", type: "longtext", screen: "paywall", part: "autopay", help: "The short line under the pay button. Use {recurring} (and {trial}) where the prices should appear, and keep \"every month\" and \"UPI AutoPay\" in it." },
+  { key: "paywall_upi_select_text", label: "UPI chooser label", type: "text", screen: "upi", part: "sheet-subtitle", help: "Shown in the sheet over the list of UPI apps, when the phone has two or more." },
   { key: "paywall_upi_sheet_title", label: "UPI sheet title", type: "text", screen: "upi", part: "sheet-title", help: "Title of the sheet listing the UPI apps." },
   { sub: "Plan" },
   { key: "plan_name", label: "Plan name", type: "text", screen: null, help: "Internal name of the plan. Not shown on any screen." },
   { key: "cashfree_plan_id", label: "Cashfree plan id", type: "text", screen: null, help: "Blank builds the plan from the prices above. Not shown on any screen." },
+  { key: "plan_period", label: "New users' plan", type: "choice", options: [["", "Use default"], ["month", "Monthly"], ["week", "Weekly"]], screen: "paywall", part: "price", help: "Monthly or weekly, for this source's users who sign up after the switch-on (app setting new_plan_users_since). Older accounts keep their plan. To see it, pick \"New user: week\" (or month) above the phone." },
   { sub: "Login slideshow" },
   { special: "slides" },
 ];
@@ -185,6 +186,12 @@ function fieldNode(f, row, defaultFor, onChange) {
     for (const [v, t] of [["", "Use default"], ["true", "Yes"], ["false", "No"]]) sel.append(el("option", { value: v }, t));
     sel.value = row && row[f.key] === true ? "true" : row && row[f.key] === false ? "false" : "";
     control = sel;
+  } else if (f.type === "choice") {
+    const sel = el("select", { id: `f_${f.key}` });
+    for (const [v, t] of f.options) sel.append(el("option", { value: v }, t));
+    const saved = String(row?.[f.key] ?? "");
+    sel.value = f.options.some(([v]) => v === saved) ? saved : "";
+    control = sel;
   } else if (f.type === "longtext") {
     control = el("textarea", { id: `f_${f.key}`, placeholder });
     control.value = current;
@@ -201,7 +208,7 @@ function fieldNode(f, row, defaultFor, onChange) {
 // Pairing follows the app: icon i belongs to the i-th non-blank feature.
 function featuresNode(row, defaultFor) {
   const wrap = fieldWrap("paywall_features", "Features (up to 4)", {
-    screen: "paywall", part: "features", help: "Each feature is a round icon with a short label under it.", plainLabel: true,
+    screen: "paywall", part: "features", help: "Not shown by this app version: the paywall has no feature badges. App versions already installed still show them.", plainLabel: true,
   });
   const split = (v) => (v == null ? [] : String(v).split("|").map((s) => s.trim()));
   const feats = split(row?.paywall_features).filter(Boolean);

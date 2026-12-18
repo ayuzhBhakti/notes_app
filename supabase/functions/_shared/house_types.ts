@@ -1,5 +1,5 @@
-// The house-plan feature's shapes, shared by the rules (house_program.ts), the packer
-// (house_layout.ts), the cost sheet (house_cost.ts) and the endpoint (house-generate).
+// The house-plan feature's shapes, shared by the planner (house_plan_v2.ts),
+// the cost sheet (house_cost.ts) and the endpoint (house-generate).
 //
 // Axes, in feet: x runs along the road (0 at the left, widthFt at the right), y runs away from it
 // (0 at the road, lengthFt at the back wall). The house fills the plot.

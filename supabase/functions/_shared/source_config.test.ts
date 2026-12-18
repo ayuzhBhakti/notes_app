@@ -98,3 +98,22 @@ Deno.test("buildSourceRow: an invalid value fails the whole upsert", () => {
   const built = buildSourceRow({ source: "partner", app_logo_url: "http://x" });
   assertEquals("error" in built, true);
 });
+
+Deno.test("coerceColumn: plan_period is month, week, or blank/null to inherit", () => {
+  assertEquals(coerceColumn("plan_period", "week"), { value: "week" });
+  assertEquals(coerceColumn("plan_period", " Month "), { value: "month" });
+  assertEquals(coerceColumn("plan_period", ""), { value: null });
+  assertEquals(coerceColumn("plan_period", null), { value: null });
+  assertEquals("error" in coerceColumn("plan_period", "year"), true);
+  assertEquals("error" in coerceColumn("plan_period", "daily"), true);
+});
+
+Deno.test("buildSourceRow carries plan_period, and leaves it null when the panel sends none", () => {
+  const weekly = buildSourceRow({ source: "facebook", plan_period: "week" });
+  if ("error" in weekly) throw new Error(weekly.error);
+  assertEquals(weekly.row.plan_period, "week");
+  const plain = buildSourceRow({ source: "facebook" });
+  if ("error" in plain) throw new Error(plain.error);
+  assertEquals(plain.row.plan_period, null);
+  assertEquals("error" in buildSourceRow({ source: "facebook", plan_period: "fortnight" }), true);
+});

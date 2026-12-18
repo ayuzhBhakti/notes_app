@@ -18,7 +18,8 @@ export const SCREENS = [
   { id: "web", label: "Web page" },
 ];
 
-// What a phone with a UPI app shows: the first installed app is preselected.
+// The sheet a phone with two or more UPI apps shows after Pay Now; the app
+// picked last time is first and ticked.
 const UPI_APPS = ["PhonePe", "Google Pay", "Paytm"];
 const SAMPLE_NUMBER = "+91 98765 43210";
 
@@ -102,9 +103,9 @@ function phoneForm(cfg, withCarousel) {
     ${gap(20)}
     ${phoneField(!withCarousel)}
     ${gap(16)}
-    <div class="btn filled disabled" style="height:56px;border-radius:16px"><span class="tm w7">Send code</span></div>
-    ${gap(10)}
-    <div class="bsm osv center">We'll send a 6-digit code by SMS.</div>`;
+    <div class="btn filled disabled" style="height:56px;border-radius:16px"><span class="tm w7">${cfg.loginOtpRequired ? "Send code" : "Continue"}</span></div>
+    ${cfg.loginOtpRequired ? `${gap(10)}
+    <div class="bsm osv center">We'll send a 6-digit code by SMS.</div>` : ""}`;
 }
 
 function carousel(cfg, st) {
@@ -196,7 +197,7 @@ function rating(cfg, st) {
 
 function media(cfg, st) {
   // _PreviewCard's share of the screen, for the video and the picture alike.
-  const size = previewCardSize(SCREEN_W * 0.82, SCREEN_H * 0.37, cfg.videoAspectRatio);
+  const size = previewCardSize(SCREEN_W * 0.62, SCREEN_H * 0.40, cfg.videoAspectRatio);
   if (cfg.previewVideoUrl) {
     const poster = cfg.previewImageUrl ? `<img class="poster" src="${esc(cfg.previewImageUrl)}" alt="">` : "";
     return `
@@ -204,28 +205,31 @@ function media(cfg, st) {
            style="width:${size.width}px;height:${size.height}px">
         ${poster}<span class="spin"></span>
         <span class="paused">${ms("play_arrow", 32)}</span>
-      </div>${gap(20)}`;
+      </div>${gap(24)}`;
   }
   if (cfg.previewImageUrl) {
-    return `<div class="media" data-part="media" style="width:${size.width}px;height:${size.height}px"><img class="cover" src="${esc(cfg.previewImageUrl)}" alt="" data-err="remove"></div>${gap(20)}`;
+    return `<div class="media pw-picture" data-part="media" style="width:${size.width}px;height:${size.height}px"><img class="cover" src="${esc(cfg.previewImageUrl)}" alt="" data-err="remove"></div>${gap(18)}`;
   }
-  return st.ghost === "media" ? `${ghost(st, "media", "Preview video or image appears here")}${gap(20)}` : "";
-}
-
-function features(cfg) {
-  if (!cfg.features.length) return "";
-  const cols = cfg.features.map((label, i) => `
-    <div class="pw-feat">
-      <span class="feat-circle" data-part="accent">${paywallIcon(cfg.featureIcons[i] ?? "", "check", 20, "")}</span>
-      ${gap(8)}
-      <span class="lm">${esc(label)}</span>
-    </div>`).join("");
-  return `${gap(20)}<div class="feats" data-part="features">${cols}</div>`;
+  return st.ghost === "media" ? `${ghost(st, "media", "Preview video or image appears here")}${gap(24)}` : "";
 }
 
 function price(cfg) {
   const strike = cfg.showStrikePrice ? `<span class="tl osv strike">${esc(cfg.recurringPriceLabel)}</span><span style="width:14px"></span>` : "";
-  return `<div class="pw-price" data-part="price">${strike}<span class="pw-amount w7 accent" data-part="accent">${esc(cfg.trialPriceLabel)}</span></div>`;
+  const label = cfg.trialPriceLabel;
+  // As the app (2026-12-17): a large amount with a smaller raised rupee sign.
+  const amount = label.startsWith("₹") ? label.slice(1) : label;
+  return `<div class="pw-price" data-part="price">${strike}<span class="pw-rupee w7 accent" data-part="accent">₹</span><span class="pw-amount w8 accent" data-part="accent">${esc(amount)}</span></div><div class="pw-underline"></div>`;
+}
+
+/** _Perks: the app's three tiles (plan, 3D, cost and PDF). */
+function perks(cfg) {
+  const icons = ["grid_view", "view_in_ar", "description"];
+  const tiles = cfg.perks.map((text, i) => `
+    <div class="perk">
+      <span class="perk-icon">${ms(icons[i] ?? "check", 22, "primary")}</span>
+      <span class="perk-text">${esc(text)}</span>
+    </div>`).join("");
+  return `<div class="perks">${tiles}</div>`;
 }
 
 function socialProof(cfg, st) {
@@ -238,30 +242,40 @@ function socialProof(cfg, st) {
     </div>`;
 }
 
+// One column, as simple as a one-offer page (2026-12-17): no feature badges.
+// The foot holds the "Paying with" row (_PayingWith: the UPI app Pay Now pays
+// with; a letter badge stands in for the app's real icon), the one pay
+// button, the AutoPay line and the links.
 function paywallBody(cfg, st) {
   const subtitle = cfg.paywallSubtitle
     ? `${gap(10)}<div class="bl osv center" data-part="subtitle">${esc(cfg.paywallSubtitle)}</div>`
     : st.ghost === "subtitle" ? `${gap(10)}${ghost(st, "subtitle", "Tagline appears here")}` : "";
-  const upiLabel = st.noUpiApp ? cfg.upiSelectText : UPI_APPS[0];
   return `
-    <div class="pw-head">${brandHeader(cfg)}</div>
     <div class="scroll pw-scroll" data-scroll="paywall">
+      ${gap(8)}
       ${media(cfg, st)}
-      ${heading(cfg)}
-      ${subtitle}
-      ${gap(4)}
-      ${price(cfg)}
-      ${gap(4)}
-      <div class="bsm osv center" data-part="autopay">${esc(cfg.autoPayStatement)}</div>
-      ${rating(cfg, st)}
-      ${features(cfg)}
-      ${socialProof(cfg, st)}
-      ${gap(4)}
-      <div class="pw-legal bsm osv"><u>Terms of Service</u>&nbsp; • &nbsp;<u>Privacy Policy</u></div>
+      <div class="pw-offer">
+        ${heading(cfg)}
+        ${subtitle}
+        ${gap(12)}
+        ${price(cfg)}
+        ${gap(20)}
+        ${perks(cfg)}
+        ${rating(cfg, st)}
+        ${socialProof(cfg, st)}
+      </div>
     </div>
-    <div class="pw-bar">
-      <span class="upi-pick" data-part="upi-select"><span class="tm w7 ellipsis">${esc(upiLabel)}</span>${ms("keyboard_arrow_down", 24)}</span>
-      <span class="btn filled stadium cta" data-part="cta primary"><span class="tm w7 ellipsis">${esc(cfg.ctaText)}</span></span>
+    <div class="pw-foot">
+      <div class="paying-with" data-part="upi-row">
+        <span class="upi-badge">${esc(firstLetter(UPI_APPS[0]))}</span>
+        <span class="paying-with-text ellipsis">${esc(cfg.payingWith)} <b>${esc(UPI_APPS[0])}</b></span>
+        ${ms("chevron_right", 20, "osv")}
+      </div>
+      ${gap(10)}
+      <span class="btn filled stadium cta ink" data-part="cta"><span class="tm w7 fit">${esc(cfg.ctaLabel)}</span></span>
+      ${gap(8)}
+      <div class="bsm osv center" data-part="autopay">${esc(cfg.autoPayStatement)}</div>
+      <div class="pw-legal bsm osv"><u>Terms of Service</u>&nbsp; • &nbsp;<u>Privacy Policy</u></div>
     </div>`;
 }
 
@@ -270,7 +284,7 @@ const paywall = (cfg, st) => screen(`<div class="safe pw">${paywallBody(cfg, st)
 function upiSheet(cfg, st) {
   const tiles = UPI_APPS.map((name, i) => `
     <div class="tile">
-      <span class="avatar tm">${esc(name[0])}</span>
+      <span class="avatar upi-tile-badge tm">${esc(firstLetter(name))}</span>
       <span class="bl tile-title">${esc(name)}</span>
       ${i === 0 ? ms("check", 24, "primary") : ""}
     </div>`).join("");
@@ -280,6 +294,7 @@ function upiSheet(cfg, st) {
     <div class="sheet">
       <div class="handle"><span></span></div>
       <div class="tl w7" style="padding:0 16px 8px" data-part="sheet-title">${esc(cfg.upiSheetTitle)}</div>
+      <div class="bm osv" style="padding:0 16px 8px" data-part="sheet-subtitle">${esc(cfg.upiSelectText)}</div>
       ${tiles}
       ${gap(16)}
     </div>`, "has-sheet");
@@ -333,7 +348,7 @@ const RENDERERS = { signin: signIn, otp, paywall, upi: upiSheet, processing, web
 /**
  * @param {string} id one of SCREENS
  * @param {object} cfg from resolveConfig()
- * @param {{slideIndex:number, socialIndex:number, ghost:string|null, noUpiApp:boolean}} st
+ * @param {{slideIndex:number, socialIndex:number, ghost:string|null}} st
  */
 export function renderScreen(id, cfg, st) {
   return RENDERERS[id](cfg, st);

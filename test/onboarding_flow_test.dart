@@ -111,7 +111,7 @@ void main() {
       await enterCode(tester, rightCode);
 
       expect(_home, findsOneWidget);
-      expect(find.text('Try Now'), findsNothing);
+      expect(payNowButton, findsNothing);
       expect(h.backend.codesSentTo, <String>['+91$kReviewPhone']);
       expect(h.backend.isSignedIn, isTrue);
       // Nobody is going to charge it: the server is not asked.
@@ -198,7 +198,7 @@ void main() {
           .having((OnboardingState s) => s.reviewAccount, 'review', isFalse));
     });
 
-    testWidgets('About opens a sheet with contact and legal rows, and closes',
+    testWidgets('Settings shows the account, today, and help and policy sheets',
         (tester) async {
       await launch(tester);
       await sendCode(tester, kReviewPhone);
@@ -206,33 +206,51 @@ void main() {
       await tester.tap(find.bySemanticsIdentifier('house_settings_button'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.bySemanticsIdentifier('profile_about_button'));
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Signed in with your mobile number'), findsOneWidget);
+      // The review number never paid: no Premium pill.
+      expect(find.text('Premium'), findsNothing);
+      expect(find.text('plans left today'), findsOneWidget);
+      expect(find.text('plots saved'), findsOneWidget);
+      expect(find.textContaining('Ghar AI'), findsWidgets);
+
+      await tester.tap(find.bySemanticsIdentifier('profile_help_row'));
       await tester.pumpAndSettle();
-
-      // "About Ghar AI" is both the Profile row's title and the sheet's header.
-      expect(find.text('About Ghar AI'), findsNWidgets(2));
-      expect(find.text('Ghar AI'), findsOneWidget);
-      expect(find.text('Spacewire'), findsOneWidget);
       expect(find.text('Call us'), findsOneWidget);
-      expect(find.text('Email us'), findsOneWidget);
-      expect(find.text('Terms of Service'), findsOneWidget);
-      expect(find.text('Privacy Policy'), findsOneWidget);
-      expect(find.text('Refund Policy'), findsOneWidget);
-      expect(find.text('Cancellation Policy'), findsOneWidget);
-
-      // No app registered to handle tel/mailto/https in a widget test: this
-      // must not crash the sheet.
-      await tester.tap(find.text('Email us'));
+      expect(find.text('WhatsApp'), findsOneWidget);
+      // No app for tel/https in a widget test: this must not crash.
+      await tester.tap(find.bySemanticsIdentifier('help_whatsapp_row'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('Spacewire'), findsOneWidget);
+      expect(find.text('WhatsApp'), findsNothing);
 
-      await tester.tap(find.bySemanticsIdentifier('about_close_button'));
+      await tester.tap(find.bySemanticsIdentifier('profile_policies_row'));
+      await tester.pumpAndSettle();
+      for (final String page in <String>[
+        'Terms of Service',
+        'Privacy Policy',
+        'Refund Policy',
+        'Cancellation Policy',
+      ]) {
+        expect(find.text(page), findsOneWidget);
+      }
+      await tester.tap(find.text('Refund Policy'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.bySemanticsIdentifier('profile_email_row'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Settings'), findsOneWidget);
+    });
+
+    testWidgets('a subscriber sees Premium in Settings', (tester) async {
+      await launch(tester, setup: (FakeBackend b) => b.subscribed = true);
+      await signIn(tester);
+      await tester.tap(find.bySemanticsIdentifier('house_settings_button'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Spacewire'), findsNothing);
-      expect(find.text('About Ghar AI'), findsOneWidget);
-      expect(find.text('Profile'), findsOneWidget);
+      expect(find.text('Premium'), findsOneWidget);
     });
   });
 
@@ -246,7 +264,7 @@ void main() {
 
         await signIn(tester);
 
-        expect(find.text('Try Now'), findsOneWidget);
+        expect(payNowButton, findsOneWidget);
         expect(_home, findsNothing);
         expect(h.backend.subscriptionChecks, greaterThan(0));
         expect(await _savedStage(), OnboardingStage.paywall);
@@ -269,7 +287,7 @@ void main() {
         );
 
         expect(_home, paid ? findsOneWidget : findsNothing);
-        expect(find.text('Try Now'), paid ? findsNothing : findsOneWidget);
+        expect(payNowButton, paid ? findsNothing : findsOneWidget);
       });
     }
   });
@@ -351,6 +369,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField), phone);
       await tester.pump();
+      await tester.ensureVisible(find.text('Send code'));
       await tester.tap(find.text('Send code'));
       await tester.pump();
 
@@ -599,7 +618,7 @@ void main() {
 
       await enterCode(tester);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
       expect(await _savedStage(), OnboardingStage.paywall);
     });
 
@@ -619,7 +638,7 @@ void main() {
 
       await enterCode(tester);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
     });
 
     testWidgets('Change number goes back with the number still filled in',
@@ -661,7 +680,7 @@ void main() {
       await signIn(tester);
 
       expect(_home, findsOneWidget);
-      expect(find.text('Try Now'), findsNothing);
+      expect(payNowButton, findsNothing);
     });
   });
 
@@ -686,22 +705,24 @@ void main() {
 
       await signIn(tester);
 
-      expect(find.text('Zed'), findsOneWidget);
+      // No name header on the paywall since 6D (2026-12-17): the title
+      // carries the offer.
       expect(find.text('7-Day'), findsOneWidget);
       expect(find.text('Pass'), findsOneWidget);
       // The large price; no struck-through monthly price.
-      expect(find.text('₹5'), findsOneWidget);
+      expect(
+          tester.widget<Text>(find.byKey(const ValueKey<String>('paywall_price_amount'))).data,
+          '5');
       expect(find.text('₹499'), findsNothing);
-      expect(find.text('Alpha'), findsOneWidget);
-      expect(find.text('Beta'), findsOneWidget);
+      // Features are still read from the backend, but no longer shown.
+      expect(find.text('Alpha'), findsNothing);
+      expect(find.text('Beta'), findsNothing);
       expect(find.text('4.6'), findsOneWidget);
       expect(find.text('(2,000 ratings)'), findsOneWidget);
       expect(find.text('Asha just joined'), findsOneWidget);
+      expect(find.text('Pay Now ₹5'), findsOneWidget);
       expect(
-        find.text(
-          '₹5 today for the first 24 hours, then ₹499 every month by UPI '
-          'AutoPay. Cancel any time in your UPI app.',
-        ),
+        find.text('then ₹499/month by UPI AutoPay · Cancel anytime'),
         findsOneWidget,
       );
     });
@@ -736,10 +757,10 @@ void main() {
       );
       await signIn(tester);
 
-      // The 800 x 600 test screen: at most 37% of 600 tall, so a 9:16 card
-      // is 222 tall and 124.875 wide. The picture stands in for the video in
+      // The 800 x 600 test screen: at most 40% of 600 tall, so a 9:16 card
+      // is 240 tall and 135 wide. The picture stands in for the video in
       // the same box.
-      expect(tester.getSize(find.byType(Image)), const Size(124.875, 222));
+      expect(tester.getSize(find.byType(Image)), const Size(135, 240));
     });
 
     group('on a phone', () {
@@ -755,8 +776,8 @@ void main() {
         addTearDown(tester.view.reset);
       }
 
-      testWidgets('name, square picture, title, price and button, in order',
-          (tester) async {
+      testWidgets('name, square picture, title, price, then one pay button, '
+          'the AutoPay line and the links', (tester) async {
         phone(tester, const Size(384, 853));
         await launch(
           tester,
@@ -766,45 +787,55 @@ void main() {
         await signIn(tester);
 
         final Rect picture = tester.getRect(find.byType(Image));
-        expect(picture.width, closeTo(384 * 0.82, 0.01));
-        expect(picture.height, picture.width);
+        expect(picture.width, closeTo(384 * 0.62, 0.01));
+        expect(picture.height, closeTo(picture.width, 0.01));
         expect(picture.center.dx, 192);
 
-        final Rect price = tester.getRect(find.text('₹3').first);
-        final Rect button = tester.getRect(
-          find.bySemanticsIdentifier('paywall_try_now_button'),
-        );
+        final Rect price = tester.getRect(
+            find.byKey(const ValueKey<String>('paywall_price_amount')));
+        final Rect button = tester.getRect(payNowButton);
         final double title = tester.getCenter(find.text('1-Day')).dy;
         expect(picture.bottom, lessThan(title));
         expect(title, lessThan(price.top));
-        expect(price.bottom, lessThan(button.top));
-        // The UPI app on the left, the button on the right, on one line.
-        final Rect upi = tester.getRect(
-          find.bySemanticsIdentifier('paywall_upi_selector'),
+        // The "Paying with" row sits between the price and the button,
+        // centred over it, compact, and inside its width.
+        final Rect row = tester.getRect(upiSelector);
+        expect(price.bottom, lessThan(row.top));
+        expect(row.bottom, lessThanOrEqualTo(button.top));
+        expect(row.center.dx, closeTo(button.center.dx, 0.5));
+        expect(row.width, lessThanOrEqualTo(button.width));
+        expect(row.height, lessThanOrEqualTo(60));
+        expect(
+          find.textContaining('Paying with PhonePe', findRichText: true),
+          findsOneWidget,
         );
-        expect(upi.right, lessThan(button.left));
-        expect(upi.center.dy, closeTo(button.center.dy, 1));
+        // One button, the whole width, with the price on it.
+        expect(button.width, closeTo(384 - 40, 0.01));
+        expect(find.text('Pay Now ₹3'), findsOneWidget);
 
-        // What will be charged is in sight without scrolling; the features
-        // and the links follow it.
-        final Rect terms = tester.getRect(
-          find.textContaining('every month by UPI AutoPay'),
+        // What will be charged every month is right under the button, then
+        // the links.
+        final Rect autoPay = tester.getRect(
+          find.text('then ₹299/month by UPI AutoPay · Cancel anytime'),
         );
-        expect(terms.top, greaterThanOrEqualTo(price.bottom));
-        expect(terms.bottom, lessThan(button.top));
-        for (final Finder part in <Finder>[
-          find.text('House floor plan'),
-          find.text('Cost estimate'),
-          find.text('Save and share'),
-          find.text('Cancel anytime'),
-          find.byIcon(Icons.architecture_rounded),
-          find.byIcon(Icons.calculate_rounded),
-          find.byIcon(Icons.share_rounded),
-          find.byIcon(Icons.cancel_rounded),
+        expect(autoPay.top, greaterThanOrEqualTo(button.bottom));
+        expect(autoPay.bottom, lessThanOrEqualTo(853));
+        for (final Finder link in <Finder>[
           find.bySemanticsIdentifier('paywall_terms_link'),
           find.bySemanticsIdentifier('paywall_privacy_link'),
         ]) {
-          expect(tester.getRect(part).top, greaterThanOrEqualTo(terms.bottom));
+          expect(tester.getRect(link).top, greaterThanOrEqualTo(autoPay.bottom));
+          expect(tester.getRect(link).bottom, lessThanOrEqualTo(853));
+        }
+
+        // No feature badges.
+        for (final Finder gone in <Finder>[
+          find.text('House floor plan'),
+          find.text('Cancel anytime'),
+          find.byIcon(Icons.architecture_rounded),
+          find.byIcon(Icons.calculate_rounded),
+        ]) {
+          expect(gone, findsNothing);
         }
       });
 
@@ -828,9 +859,33 @@ void main() {
 
           expect(tester.takeException(), isNull);
           expect(find.textContaining("didn't go through"), findsOneWidget);
-          expect(find.text('Try Now').hitTestable(), findsOneWidget);
+          expect(payNowButton.hitTestable(), findsOneWidget);
+          expect(upiSelector.hitTestable(), findsOneWidget);
         });
       }
+
+      testWidgets('a 360 dp phone with two apps and an icon does not overflow',
+          (tester) async {
+        await launch(
+          tester,
+          gateway: FakeGateway(apps: <UpiApp>[kPhonePeWithIcon, kGooglePay]),
+          setup: (FakeBackend b) => b.config = settings,
+        );
+        await signIn(tester);
+        // Only the paywall is under test, so it shrinks after sign-in.
+        phone(tester, const Size(360, 640));
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(upiSelector.hitTestable(), findsOneWidget);
+        expect(payNowButton.hitTestable(), findsOneWidget);
+
+        await openUpiSheet(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('Google Pay'), findsOneWidget);
+      });
     });
 
     testWidgets('a badge the backend sends is drawn in the title',
@@ -849,7 +904,10 @@ void main() {
         (tester) async {
       await launch(
         tester,
-        gateway: FakeGateway(apps: const <UpiApp>[]),
+        gateway: FakeGateway(
+          apps: const <UpiApp>[kPhonePe, kGooglePay],
+          failure: const PaymentCanceled(),
+        ),
         setup: (FakeBackend b) => b.config = <String, String>{
           'cashfree_trial_amount': '5',
           'cashfree_recurring_amount': '499',
@@ -868,19 +926,32 @@ void main() {
       await signIn(tester);
 
       expect(find.text('Everything, for one rupee a day'), findsOneWidget);
-      expect(find.byIcon(Icons.lock_rounded), findsOneWidget);
-      // The second feature has no icon of its own: a tick.
-      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      // The features (and their icons) are not shown any more.
+      expect(find.byIcon(Icons.lock_rounded), findsNothing);
       expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
       // No struck-through monthly price.
       expect(find.text('₹499'), findsNothing);
       expect(find.text('Pay ₹5 now, then ₹499 a month.'), findsOneWidget);
-      expect(find.text('Choose an app'), findsOneWidget);
-      expect(find.text('Try Now'), findsNothing);
+      expect(find.text('Pay Now ₹5'), findsNothing);
+      expect(find.text('Start now'), findsOneWidget);
 
-      await tester.tap(find.text('Start now'));
-      await tester.pumpAndSettle();
+      await openUpiSheet(tester);
       expect(find.text('Pick your UPI app'), findsOneWidget);
+      expect(find.text('Choose an app'), findsOneWidget);
+    });
+
+    testWidgets("the backend's button text gets the trial price",
+        (tester) async {
+      await launch(
+        tester,
+        setup: (FakeBackend b) => b.config = <String, String>{
+          'cashfree_trial_amount': '1',
+          'paywall_cta_text': 'Start for {trial}',
+        },
+      );
+      await signIn(tester);
+
+      expect(find.text('Start for ₹1'), findsOneWidget);
     });
 
     testWidgets('takes its colour from the backend', (tester) async {
@@ -892,13 +963,8 @@ void main() {
 
       final ThemeData theme =
           Theme.of(tester.element(find.text(_phoneScreen)));
-      expect(
-        theme.colorScheme.primary,
-        ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0B7A5C),
-          dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
-        ).primary,
-      );
+      // Exactly the colour that was sent: buttons are that colour.
+      expect(theme.colorScheme.primary, const Color(0xFF0B7A5C));
       // And not the notes app's indigo.
       expect(
         theme.colorScheme.primary,
@@ -913,7 +979,12 @@ void main() {
 
       expect(find.byIcon(Icons.star_rounded), findsNothing);
       expect(find.byIcon(Icons.auto_awesome), findsNothing);
-      expect(find.text('₹3'), findsOneWidget);
+      // The price is drawn as a raised ₹ and a large amount.
+      expect(find.text('₹'), findsOneWidget);
+      expect(find.text('3'), findsOneWidget);
+      // The app's own title and button.
+      expect(find.text('Unlock Ghar AI'), findsOneWidget);
+      expect(find.text('Pay Now ₹3'), findsOneWidget);
       // The struck-through monthly price is off unless the backend turns it on.
       expect(find.text('₹299'), findsNothing);
     });
@@ -930,13 +1001,14 @@ void main() {
       expect(find.text('₹299'), findsOneWidget);
     });
 
-    testWidgets('Try Now pays with the first UPI app and opens the web page',
+    testWidgets('with one UPI app, Pay Now pays with it straight away',
         (tester) async {
       final Harness h = await launch(tester);
       await signIn(tester);
-      expect(find.text('PhonePe'), findsOneWidget);
+      // The row names the app Pay Now will use.
+      expect(find.textContaining('PhonePe', findRichText: true), findsOneWidget);
 
-      await tester.tap(find.text('Try Now'));
+      await tester.tap(payNowButton);
       await tester.pump();
       // The processing screen covers the paywall, not a button spinner.
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -954,7 +1026,7 @@ void main() {
       final Harness h = await launch(tester);
       await signIn(tester);
 
-      await tester.tap(find.text('Try Now'));
+      await tester.tap(payNowButton);
       await tester.pump();
       expect(find.text('Getting your payment ready'), findsOneWidget);
 
@@ -962,7 +1034,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
       expect(find.text('Getting your payment ready'), findsNothing);
       expect(_home, findsNothing);
       expect(h.gateway.paidWith, isEmpty);
@@ -983,29 +1055,196 @@ void main() {
       expect(_home, findsOneWidget);
     });
 
-    testWidgets('another UPI app can be chosen', (tester) async {
-      final Harness h = await launch(tester);
+    testWidgets('with two UPI apps, Pay Now pays with the first at once',
+        (tester) async {
+      final Harness h = await launch(
+        tester,
+        gateway: FakeGateway(apps: const <UpiApp>[kPhonePe, kGooglePay]),
+      );
+      await signIn(tester);
+      expect(find.textContaining('PhonePe', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Google Pay', findRichText: true), findsNothing);
+
+      await tapTryNow(tester);
+
+      // No sheet: straight to the payment.
+      expect(find.text('Pay with UPI AutoPay'), findsNothing);
+      expect(h.gateway.paidWith, <String>['PhonePe']);
+      expect(_home, findsOneWidget);
+    });
+
+    testWidgets('the row shows the real icon, else a letter badge',
+        (tester) async {
+      await launch(
+        tester,
+        gateway: FakeGateway(apps: <UpiApp>[kPhonePeWithIcon, kGooglePay]),
+      );
       await signIn(tester);
 
-      await tester.tap(find.text('PhonePe'));
-      await tester.pumpAndSettle();
-      expect(find.text('Pay with UPI AutoPay'), findsOneWidget);
+      final Finder rowImage = find.descendant(
+        of: upiSelector,
+        matching: find.byWidgetPredicate((Widget w) =>
+            w is Image && w.image is MemoryImage),
+      );
+      expect(rowImage, findsOneWidget);
+      expect(
+        (tester.widget<Image>(rowImage).image as MemoryImage).bytes,
+        kFakeIconPng,
+      );
+      expect(
+        find.descendant(
+          of: upiSelector,
+          matching: find.byKey(const ValueKey<String>('upi_app_badge')),
+        ),
+        findsNothing,
+      );
+
+      // Google Pay has no icon: its letter.
+      await openUpiSheet(tester);
       await tester.tap(find.text('Google Pay'));
       await tester.pumpAndSettle();
+      expect(rowImage, findsNothing);
+      expect(
+        find.descendant(of: upiSelector, matching: find.text('G')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Google Pay', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('the sheet shows each app with its icon or its letter',
+        (tester) async {
+      await launch(
+        tester,
+        gateway: FakeGateway(apps: <UpiApp>[kPhonePeWithIcon, kGooglePay]),
+      );
+      await signIn(tester);
+
+      await openUpiSheet(tester);
+
+      final Finder sheet = find.byType(BottomSheet);
+      expect(
+        find.descendant(
+          of: sheet,
+          matching: find.byWidgetPredicate((Widget w) =>
+              w is Image && w.image is MemoryImage && w.width == 44),
+        ),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: sheet, matching: find.text('G')),
+          findsOneWidget);
+      // The app Pay Now would use is ticked.
+      expect(find.descendant(of: sheet, matching: find.byIcon(Icons.check)),
+          findsOneWidget);
+    });
+
+    testWidgets('picking an app in the row changes it, and Pay Now uses it',
+        (tester) async {
+      final Harness h = await launch(
+        tester,
+        gateway: FakeGateway(apps: const <UpiApp>[kPhonePe, kGooglePay]),
+      );
+      await signIn(tester);
+
+      await openUpiSheet(tester);
+      expect(find.text('Pay with UPI AutoPay'), findsOneWidget);
+      expect(find.text('Select UPI App'), findsOneWidget);
+      await tester.tap(find.text('Google Pay'));
+      await tester.pumpAndSettle();
+
+      // Choosing pays nothing; the row now names Google Pay.
+      expect(h.gateway.paidWith, isEmpty);
+      expect(find.text('Pay with UPI AutoPay'), findsNothing);
+      expect(
+        find.descendant(
+          of: upiSelector,
+          matching: find.textContaining('Google Pay', findRichText: true),
+        ),
+        findsOneWidget,
+      );
 
       await tapTryNow(tester);
 
       expect(h.gateway.paidWith, <String>['Google Pay']);
+      expect(_home, findsOneWidget);
     });
 
-    testWidgets('with no UPI app, Try Now says what to install and pays nothing',
+    testWidgets('closing the sheet pays nothing and keeps the app',
+        (tester) async {
+      final Harness h = await launch(
+        tester,
+        gateway: FakeGateway(apps: const <UpiApp>[kPhonePe, kGooglePay]),
+      );
+      await signIn(tester);
+
+      await openUpiSheet(tester);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pay with UPI AutoPay'), findsNothing);
+      expect(h.gateway.paidWith, isEmpty);
+      expect(payNowButton, findsOneWidget);
+      expect(
+        find.descendant(
+          of: upiSelector,
+          matching: find.textContaining('PhonePe', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the app picked last time is first and ticked', (tester) async {
+      final Harness h = await launch(
+        tester,
+        gateway: FakeGateway(
+          apps: const <UpiApp>[kPhonePe, kGooglePay],
+          failure: const PaymentCanceled(),
+        ),
+      );
+      await signIn(tester);
+
+      await openUpiSheet(tester);
+      final Finder sheet = find.byType(BottomSheet);
+      Finder inSheet(String name) =>
+          find.descendant(of: sheet, matching: find.text(name));
+      // The first installed app is the default, and ticked.
+      expect(
+        tester.getTopLeft(inSheet('PhonePe')).dy,
+        lessThan(tester.getTopLeft(inSheet('Google Pay')).dy),
+      );
+      await tester.tap(inSheet('Google Pay'));
+      await tester.pumpAndSettle();
+      await tapTryNow(tester);
+      expect(h.gateway.paidWith, isEmpty); // Cancelled in the UPI app.
+
+      await openUpiSheet(tester);
+      expect(
+        tester.getTopLeft(inSheet('Google Pay')).dy,
+        lessThan(tester.getTopLeft(inSheet('PhonePe')).dy),
+      );
+      expect(find.descendant(of: sheet, matching: find.byIcon(Icons.check)),
+          findsOneWidget);
+    });
+
+    testWidgets('with no UPI app, Pay Now says what to install and pays nothing',
         (tester) async {
       final Harness h = await launch(
         tester,
         gateway: FakeGateway(apps: const <UpiApp>[]),
       );
       await signIn(tester);
-      expect(find.text('Select UPI App'), findsOneWidget);
+      // The row has no app: the rupee mark and the backend's "Select" text.
+      expect(
+        find.descendant(of: upiSelector, matching: find.text('Select UPI App')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: upiSelector,
+          matching: find.byIcon(Icons.currency_rupee_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Paying with'), findsNothing);
 
       await tapTryNow(tester);
 
@@ -1026,7 +1265,7 @@ void main() {
 
       expect(find.textContaining("The payment didn't go through."),
           findsOneWidget);
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
       expect(_home, findsNothing);
     });
 
@@ -1039,7 +1278,7 @@ void main() {
 
       await tapTryNow(tester);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
       expect(find.textContaining("didn't go through"), findsNothing);
       expect(_home, findsNothing);
     });
@@ -1119,7 +1358,7 @@ void main() {
       await launch(tester);
       await signIn(tester);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
       expect(find.text('Log out'), findsNothing);
     });
 
@@ -1131,7 +1370,7 @@ void main() {
 
       await launch(tester);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
     });
 
     testWidgets('a device saved at maintenance by an older build opens the '
@@ -1203,7 +1442,7 @@ void main() {
 
       await launch(tester, setup: (FakeBackend b) => b.subscribed = false);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
       expect(await _savedStage(), OnboardingStage.paywall);
     });
 
@@ -1250,11 +1489,11 @@ void main() {
         (tester) async {
       await launch(tester);
       await signIn(tester);
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
 
       await openLinkWhileRunning(tester, onboardingLink);
 
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
     });
 
     testWidgets('no screen offers Google sign-in', (tester) async {

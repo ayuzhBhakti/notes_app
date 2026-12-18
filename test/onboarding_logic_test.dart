@@ -358,14 +358,35 @@ void main() {
       expect(config.showStrikePrice, isFalse);
       expect(config.accentColor, isNull);
       expect(config.socialProofIcon, isEmpty);
-      expect(config.ctaText, 'Try Now');
+      expect(config.ctaText, 'Pay Now {trial}');
       expect(config.upiSelectText, 'Select UPI App');
       expect(config.upiSheetTitle, 'Pay with UPI AutoPay');
+      expect(config.paywallTitlePrefix, 'Unlock Ghar AI');
+      expect(config.paywallTitleSuffix, isEmpty);
       expect(
         config.autoPayStatement,
-        '₹3 today for the first 24 hours, then ₹299 every month by UPI '
-        'AutoPay. Cancel any time in your UPI app.',
+        'then ₹299/month by UPI AutoPay · Cancel anytime',
       );
+    });
+
+    test("the backend's heading replaces the app's once a part has text", () {
+      expect(read(<String, String>{'app_name': 'Zed'}).paywallTitlePrefix,
+          'Unlock Zed');
+      final RemoteConfig blank = read(<String, String>{
+        'paywall_title_prefix': ' ',
+        'paywall_title_suffix': '',
+      });
+      expect(blank.paywallTitlePrefix, 'Unlock Ghar AI');
+      final RemoteConfig own = read(<String, String>{
+        'paywall_title_prefix': '1-Day',
+        'paywall_title_suffix': 'Trial',
+      });
+      expect(<String>[own.paywallTitlePrefix, own.paywallTitleSuffix],
+          <String>['1-Day', 'Trial']);
+      final RemoteConfig half =
+          read(<String, String>{'paywall_title_suffix': 'Trial'});
+      expect(<String>[half.paywallTitlePrefix, half.paywallTitleSuffix],
+          <String>['', 'Trial']);
     });
 
     test("the app's own icons never land on the backend's features", () {
@@ -407,7 +428,7 @@ void main() {
     test('a blank AutoPay sentence falls back to the app\'s own', () {
       expect(
         read(<String, String>{'paywall_autopay_text': '  '}).autoPayStatement,
-        startsWith('₹3 today for the first 24 hours'),
+        'then ₹299/month by UPI AutoPay · Cancel anytime',
       );
     });
 
@@ -428,7 +449,7 @@ void main() {
         'paywall_accent_color': 'gold',
         'paywall_show_strike_price': 'maybe',
       });
-      expect(config.ctaText, 'Try Now');
+      expect(config.ctaText, 'Pay Now {trial}');
       expect(config.upiSelectText, 'Select UPI App');
       expect(config.accentColor, isNull);
       expect(config.showStrikePrice, isFalse);

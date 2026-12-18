@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../l10n/app_localizations.dart';
+import '../../models/my_plan.dart';
 import '../../models/remote_config.dart';
 import '../../providers.dart';
 import '../../services/payment_gateway.dart';
@@ -13,13 +16,16 @@ import '../../widgets/legal_links.dart';
 
 /// Third screen of the deep-link flow: the trial offer, paid by UPI AutoPay.
 ///
-/// One column, in this order: the name, a large square picture (or video), the
-/// title, the trial price, what will be charged every month, the feature
-/// badges and the legal links. Pinned at the foot: the UPI app on the left and
-/// "Try Now" on the right. Every word, price, icon,
-/// picture and the accent colour can come from the backend (the
-/// `paywall_*` rows of `app_config`); a part with nothing to show is left out,
-/// and a blank text falls back to the app's own.
+/// Kept as simple as a one-offer page (owner's decision, 2026-12-17). The
+/// scrolling part: the name, a large picture (or video), the title
+/// ("Unlock Ghar AI"), the trial price. Pinned at the foot: a "Paying with"
+/// row naming the UPI app (its own icon; tap to change it in a sheet), one
+/// full-width "Pay Now ₹3" button, the AutoPay line under it and the legal
+/// links. Pay Now pays straight away with the app in the row: the one
+/// picked last, else the first installed. With no UPI app it opens the sheet,
+/// which says what to install. Every word, price, picture and the accent colour can come from the
+/// backend (the `paywall_*` rows of `app_config`); a part with nothing to
+/// show is left out, and a blank text falls back to the app's own.
 class PaywallScreen extends ConsumerStatefulWidget {
   const PaywallScreen({super.key});
 
@@ -28,7 +34,7 @@ class PaywallScreen extends ConsumerStatefulWidget {
 }
 
 class _PaywallScreenState extends ConsumerState<PaywallScreen> {
-  /// Null until the user picks; the first installed app is used until then.
+  /// The app last chosen in the sheet: the one Pay Now pays with.
   UpiApp? _picked;
 
   /// The app the current payment goes through, for the processing screen.
@@ -38,7 +44,9 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   @override
   void initState() {
     super.initState();
-    ref.read(analyticsProvider).paywallViewed();
+    ref
+        .read(analyticsProvider)
+        .paywallViewed(language: ref.read(appLanguageProvider).code);
     // Coming back from the UPI app is the moment the server may know more
     // than the device: Android can restart the app while the UPI app is in
     // front, and the answer to the payment is then lost on the way back.
@@ -57,18 +65,38 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     super.dispose();
   }
 
-  Future<UpiApp?> _pickUpiApp(List<UpiApp> apps, UpiApp? current) async {
+  /// The app picked last, if still installed. A pick made earlier can go
+  /// stale if that app is uninstalled meanwhile.
+  UpiApp? _lastPick(List<UpiApp> apps) => apps
+      .where((UpiApp a) => a.packageName == _picked?.packageName)
+      .firstOrNull;
+
+  /// The app shown in the "Paying with" row and paid with: the one picked
+  /// last, else the first installed; null with none installed.
+  UpiApp? _selected(List<UpiApp> apps) => _lastPick(apps) ?? apps.firstOrNull;
+
+  /// The sheet of UPI apps; with none, it says what to install. Null when
+  /// it is closed without a choice.
+  Future<UpiApp?> _pickUpiApp(List<UpiApp> apps) async {
+    final UpiApp? last = _lastPick(apps);
+    final UpiApp? selected = _selected(apps);
+    final RemoteConfig config = ref.read(remoteConfigProvider);
     final UpiApp? chosen = await showModalBottomSheet<UpiApp>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (BuildContext context) => _UpiSheet(
-        apps: apps,
-        current: current,
-        title: ref.read(remoteConfigProvider).upiSheetTitle,
+        apps: <UpiApp>[
+          ?selected,
+          ...apps.where((UpiApp a) => a != selected),
+        ],
+        current: selected,
+        title: config.upiSheetTitle,
+        subtitle: config.upiSelectText,
       ),
     );
     if (chosen != null && mounted) {
-      if (chosen.packageName != current?.packageName) {
+      if (chosen.packageName != last?.packageName) {
         ref.read(analyticsProvider).upiAppSelected(chosen.name);
       }
       setState(() => _picked = chosen);
@@ -76,29 +104,28 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     return chosen;
   }
 
-  Future<void> _tryNow(List<UpiApp> apps, UpiApp? selected) async {
-    // Nothing to pay with yet: the sheet says what to install.
-    final UpiApp? app = selected ?? await _pickUpiApp(apps, null);
-    if (app == null || !mounted) return;
+  /// Pays straight away with the app in the "Paying with" row. With no UPI
+  /// app installed, the sheet says what to install and nothing is paid.
+  Future<void> _payNow(List<UpiApp> apps) async {
+    final UpiApp? app = _selected(apps);
+    if (app == null) {
+      await _pickUpiApp(apps);
+      return;
+    }
+    if (!mounted) return;
     setState(() => _paying = app);
     await ref.read(purchaseControllerProvider.notifier).subscribe(app);
   }
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme colors = theme.colorScheme;
+    final ColorScheme colors = Theme.of(context).colorScheme;
     final RemoteConfig config = ref.watch(remoteConfigProvider);
     final PaymentGateway gateway = ref.watch(paymentGatewayProvider);
     final AsyncValue<void> purchase = ref.watch(purchaseControllerProvider);
     final bool busy = purchase.isLoading;
     final List<UpiApp> apps =
         ref.watch(upiAppsProvider).value ?? const <UpiApp>[];
-    // A pick made earlier can go stale if that app is uninstalled meanwhile.
-    final UpiApp? selected = apps
-            .where((UpiApp a) => a.packageName == _picked?.packageName)
-            .firstOrNull ??
-        apps.firstOrNull;
     final _Accent accent = _Accent.of(config.accentColor, colors);
     final CheckoutStage stage = ref.watch(checkoutStageProvider);
 
@@ -111,8 +138,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
       },
       child: Stack(
         children: <Widget>[
-          _paywall(context, config, gateway, purchase, busy, apps, selected,
-              accent),
+          _paywall(context, config, gateway, purchase, busy, apps, accent),
           if (stage != CheckoutStage.idle)
             Positioned.fill(child: _Processing(stage: stage, app: _paying)),
         ],
@@ -127,96 +153,105 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     AsyncValue<void> purchase,
     bool busy,
     List<UpiApp> apps,
-    UpiApp? selected,
     _Accent accent,
   ) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
+    // Null while the server is asked which plan this user gets (capped at
+    // a few seconds, then today's monthly display). No price, sentence or
+    // usable pay button is shown before that, so a weekly user never reads
+    // the monthly price first.
+    final PaywallPlan? plan = ref.watch(paywallPlanProvider);
     return Scaffold(
+      // White, as the 6D design (2026-12-17): the offer on a clean page.
+      backgroundColor: colors.surfaceContainerLowest,
       body: SafeArea(
         child: Column(
           children: <Widget>[
-            // No "Log out" here, by decision: the paywall leads only forward.
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 16, 20, 0),
-              child: Center(child: BrandHeader()),
-            ),
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 4),
-                child: Column(
-                  children: <Widget>[
-                    if (config.previewVideoUrl != null) ...<Widget>[
-                      _PreviewVideo(
-                        // A new URL from the backend starts a new player.
-                        key: ValueKey<String>(config.previewVideoUrl!),
-                        url: config.previewVideoUrl!,
-                        fallbackImageUrl: config.previewImageUrl,
-                        aspectRatio: config.videoAspectRatio,
-                        paused: busy,
-                      ),
-                      const SizedBox(height: 20),
-                    ] else if (config.previewImageUrl != null) ...<Widget>[
-                      _Preview(
-                        url: config.previewImageUrl!,
-                        aspectRatio: config.videoAspectRatio,
-                      ),
-                      const SizedBox(height: 20),
-                    ],
-                    _Heading(config: config, accent: accent),
-                    if (config.paywallSubtitle.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 10),
-                      Text(
-                        config.paywallSubtitle,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 4),
-                    _Price(config: config, accent: accent),
-                    const SizedBox(height: 4),
-                    // Always shown: the sentence that says money will be taken
-                    // every month. The backend may word it; blank falls back
-                    // to the app's own, so it can never disappear.
-                    Text(
-                      config.autoPayStatement,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
+              // Fills the screen when it fits, with the offer (title and
+              // price) centred in the room left between the picture and the
+              // pay button (owner, 2026-12-17); scrolls when it does not
+              // (small phones, large text).
+              child: CustomScrollView(
+                slivers: <Widget>[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+                    sliver: SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Column(
+                        children: <Widget>[
+                        // No "Log out" here, by decision: the paywall leads only
+                        // forward. No brand header either (6D): the picture
+                        // and "Unlock Ghar AI" say whose app it is.
+                        const SizedBox(height: 8),
+                        if (config.previewVideoUrl != null) ...<Widget>[
+                          _PreviewVideo(
+                            // A new URL from the backend starts a new player.
+                            key: ValueKey<String>(config.previewVideoUrl!),
+                            url: config.previewVideoUrl!,
+                            fallbackImageUrl: config.previewImageUrl,
+                            aspectRatio: config.videoAspectRatio,
+                            paused: busy,
+                          ),
+                          const SizedBox(height: 24),
+                        ] else if (config.previewImageUrl != null) ...<Widget>[
+                          _Preview(
+                            url: config.previewImageUrl!,
+                            aspectRatio: config.videoAspectRatio,
+                          ),
+                          const SizedBox(height: 18),
+                        ],
+                          const Spacer(),
+                          Column(
+                            key: const ValueKey<String>('paywall_offer'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                            _Heading(config: config, accent: accent),
+                            if (config.paywallSubtitle.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 10),
+                              Text(
+                                config.paywallSubtitle,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            if (plan == null)
+                              const _PlanLoading()
+                            else
+                              _Price(config: config, plan: plan, accent: accent),
+                            if (gateway.isSimulated) ...<Widget>[
+                              const SizedBox(height: 8),
+                              const _TestModeNotice(),
+                            ],
+                            const SizedBox(height: 20),
+                            const _Perks(),
+                            if (config.ratingValue.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 12),
+                              _Rating(
+                                value: config.ratingValue,
+                                caption: config.ratingCaption,
+                              ),
+                            ],
+                            if (config.socialProofs.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 20),
+                              _SocialProof(
+                                lines: config.socialProofs,
+                                icon: config.socialProofIcon,
+                                color: accent.color,
+                              ),
+                            ],
+                            ],
+                          ),
+                          const Spacer(),
+                        ],
                       ),
                     ),
-                    if (gateway.isSimulated) ...<Widget>[
-                      const SizedBox(height: 8),
-                      const _TestModeNotice(),
-                    ],
-                    if (config.ratingValue.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      _Rating(
-                        value: config.ratingValue,
-                        caption: config.ratingCaption,
-                      ),
-                    ],
-                    if (config.features.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 20),
-                      _Features(config: config, accent: accent),
-                    ],
-                    if (config.socialProofs.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 20),
-                      _SocialProof(
-                        lines: config.socialProofs,
-                        icon: config.socialProofIcon,
-                        color: accent.color,
-                      ),
-                    ],
-                    const SizedBox(height: 4),
-                    const LegalLinkRow(
-                      termsIdentifier: 'paywall_terms_link',
-                      privacyIdentifier: 'paywall_privacy_link',
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
             // Outside the scrolling part, so that it is never out of sight;
@@ -227,15 +262,16 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
                   maxHeight: MediaQuery.sizeOf(context).height * 0.25,
                 ),
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
                   child: _PurchaseError(error: purchase.error!),
                 ),
               ),
-            _PayBar(
+            _PayFoot(
               config: config,
-              upiAppName: selected?.name,
-              onPickUpiApp: busy ? null : () => _pickUpiApp(apps, selected),
-              onPay: busy ? null : () => _tryNow(apps, selected),
+              plan: plan,
+              app: _selected(apps),
+              onPickApp: busy ? null : () => _pickUpiApp(apps),
+              onPay: busy || plan == null ? null : () => _payNow(apps),
             ),
           ],
         ),
@@ -244,98 +280,339 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
   }
 }
 
-/// The foot of the screen, always in sight: the UPI app on the left, the pay
-/// button on the right.
-class _PayBar extends StatelessWidget {
-  const _PayBar({
+/// The foot of the screen, always in sight: the "Paying with" row, the one
+/// pay button, the line that says what is taken every month (or week), and
+/// the legal links.
+class _PayFoot extends StatelessWidget {
+  const _PayFoot({
     required this.config,
-    required this.upiAppName,
-    required this.onPickUpiApp,
+    required this.plan,
+    required this.app,
+    required this.onPickApp,
     required this.onPay,
   });
 
+  /// The most of the screen's height the AutoPay line and the links take.
+  static const double _maxShare = 0.25;
+
   final RemoteConfig config;
 
-  /// Null when no UPI app is installed.
-  final String? upiAppName;
+  /// Null while the plan is asked for: no AutoPay line, no price on the
+  /// button.
+  final PaywallPlan? plan;
 
-  /// Null while a payment runs.
-  final VoidCallback? onPickUpiApp;
+  /// The UPI app Pay Now pays with; null when none is installed.
+  final UpiApp? app;
+
+  /// Opens the sheet of UPI apps. Null while a payment runs.
+  final VoidCallback? onPickApp;
+
+  /// Null while a payment runs or the plan is asked for.
   final VoidCallback? onPay;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final TextStyle? bold = theme.textTheme.titleMedium?.copyWith(
-      fontWeight: FontWeight.w700,
-    );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.outlineVariant)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 20, 10),
-        child: Row(
-          children: <Widget>[
-            Expanded(
-              child: Semantics(
-                identifier: 'paywall_upi_selector',
-                button: true,
-                child: TextButton(
-                  onPressed: onPickUpiApp,
-                  style: TextButton.styleFrom(
-                    foregroundColor: colors.onSurface,
-                    alignment: Alignment.centerLeft,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
+    final PaywallPlan? plan = this.plan;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _PayingWith(
+            app: app,
+            selectText: config.upiSelectText,
+            onTap: onPickApp,
+          ),
+          const SizedBox(height: 10),
+          Semantics(
+            identifier: 'paywall_try_now_button',
+            child: SizedBox(
+              height: 58,
+              child: FilledButton(
+                onPressed: onPay,
+                // Ink black, a pill (6D): the one thing to press.
+                style: FilledButton.styleFrom(
+                  backgroundColor: colors.onSurface,
+                  foregroundColor: colors.surfaceContainerLowest,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  textStyle: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          upiAppName ?? config.upiSelectText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: bold,
+                ),
+                // The processing screen covers this while busy. Long words
+                // (Telugu, Tamil, Malayalam) shrink to fit rather than being
+                // cut with "…": this is the button a user pays with.
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(config.ctaTextFor(plan), maxLines: 1),
+                ),
+              ),
+            ),
+          ),
+          // Capped and scrollable like the error above: on a small phone
+          // with huge text the button must stay in sight.
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * _maxShare,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                children: <Widget>[
+                  if (plan != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    // Always shown with the price: the line that says money
+                    // will be taken every month (or week), by UPI AutoPay.
+                    // The backend may word it; blank falls back to the app's
+                    // own, so it can never disappear.
+                    Text(
+                      config.autoPayStatementFor(plan),
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 11.5,
+                        height: 1.45,
+                        color: const Color(0xFF4D4858),
+                      ),
+                    ),
+                  ],
+                  const LegalLinkRow(
+                    termsIdentifier: 'paywall_terms_link',
+                    privacyIdentifier: 'paywall_privacy_link',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "[icon] Paying with PhonePe ›", over the pay button (AutoPay Alert's
+/// PayingWithBar, as a row): the UPI app Pay Now pays with. Tapping it opens
+/// the sheet to change it. With no UPI app, the rupee mark and "Select UPI
+/// App".
+class _PayingWith extends StatelessWidget {
+  const _PayingWith({
+    required this.app,
+    required this.selectText,
+    required this.onTap,
+  });
+
+  /// The icon's size in the framed row (6D).
+  static const double _iconSize = 32;
+
+  /// The row's words grow with the phone's text size up to this, so that at
+  /// the largest sizes it does not push the offer off a small screen (at 2x
+  /// it was 80 dp tall on a 320 x 568 phone).
+  static const double _maxTextScale = 1.5;
+
+  final UpiApp? app;
+
+  /// `paywall_upi_select_text`, shown when no UPI app is installed.
+  final String selectText;
+
+  /// Null while a payment runs.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final UpiApp? app = this.app;
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: _maxTextScale,
+      child: Semantics(
+        identifier: 'paywall_upi_selector',
+        button: true,
+        // A framed row the width of the button under it (6D).
+        child: Material(
+          color: colors.surfaceContainerLowest,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: colors.outlineVariant),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 54),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Row(
+                  children: <Widget>[
+                    _UpiAppIcon(app: app, size: _iconSize),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: <InlineSpan>[
+                            if (app != null)
+                              TextSpan(
+                                text: '${AppLocalizations.of(context).payingWith} ',
+                              ),
+                            TextSpan(
+                              text: app?.name ?? selectText,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontSize: 14,
+                          color: colors.onSurface,
                         ),
                       ),
-                      const Icon(Icons.keyboard_arrow_down),
-                    ],
-                  ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ],
                 ),
               ),
             ),
-            const SizedBox(width: 12),
-            Semantics(
-              identifier: 'paywall_try_now_button',
-              child: ConstrainedBox(
-                // Huge text or a long button text is cut, not overflowed.
-                constraints: const BoxConstraints.tightFor(height: 52).copyWith(
-                  maxWidth: MediaQuery.sizeOf(context).width * 0.5,
-                ),
-                child: FilledButton(
-                  onPressed: onPay,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(132, 52),
-                    padding: const EdgeInsets.symmetric(horizontal: 28),
-                    textStyle: bold,
-                  ),
-                  // The processing screen covers this while busy.
-                  child: Text(
-                    config.ctaText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
+    );
+  }
+}
+
+/// What the subscription gives, as three small tiles (6D): the plan, the 3D
+/// model, the cost and PDF. The app's own words, never claims from outside.
+class _Perks extends StatelessWidget {
+  const _Perks();
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l = AppLocalizations.of(context);
+    final List<(IconData, String)> perks = <(IconData, String)>[
+      (Icons.grid_view_rounded, l.paywallPerkPlan),
+      (Icons.view_in_ar_outlined, l.paywallPerk3d),
+      (Icons.description_outlined, l.paywallPerkPack),
+    ];
+    // Equal heights, whichever text is longest.
+    return IntrinsicHeight(
+      child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final (int i, (IconData, String) perk) in perks.indexed) ...<Widget>[
+          if (i > 0) const SizedBox(width: 10),
+          Expanded(child: _PerkTile(icon: perk.$1, text: perk.$2)),
+        ],
+      ],
+      ),
+    );
+  }
+}
+
+class _PerkTile extends StatelessWidget {
+  const _PerkTile({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: <Widget>[
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, size: 22, color: colors.primary),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              height: 1.35,
+              color: colors.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A UPI app's own icon (PNG bytes from Android), a letter badge when there
+/// is none or it cannot be drawn, and a rupee mark when there is no app.
+class _UpiAppIcon extends StatelessWidget {
+  const _UpiAppIcon({required this.app, required this.size});
+
+  final UpiApp? app;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final Uint8List? icon = app?.icon;
+    if (icon == null) return _badge(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.22),
+      child: Image.memory(
+        icon,
+        width: size,
+        height: size,
+        gaplessPlayback: true,
+        excludeFromSemantics: true,
+        errorBuilder: (BuildContext context, Object error, StackTrace? _) =>
+            _badge(context),
+      ),
+    );
+  }
+
+  Widget _badge(BuildContext context) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final UpiApp? app = this.app;
+    return Container(
+      key: const ValueKey<String>('upi_app_badge'),
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        shape: BoxShape.circle,
+      ),
+      child: app == null || app.name.isEmpty
+          ? Icon(
+              Icons.currency_rupee_rounded,
+              size: size * 0.55,
+              color: colors.onPrimaryContainer,
+            )
+          : Text(
+              app.name.characters.first.toUpperCase(),
+              // The badge is a fixed size: the letter keeps to it at any
+              // text size.
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                color: colors.onPrimaryContainer,
+                fontWeight: FontWeight.w700,
+                fontSize: size * 0.42,
+              ),
+            ),
     );
   }
 }
@@ -355,7 +632,7 @@ class _TestModeNotice extends StatelessWidget {
         const SizedBox(width: 8),
         Flexible(
           child: Text(
-            'Test mode: no payment is taken.',
+            AppLocalizations.of(context).paywallTestMode,
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),
@@ -366,8 +643,9 @@ class _TestModeNotice extends StatelessWidget {
   }
 }
 
-/// "1-Day Trial", or "1-Day [FREE] Trial" when the backend sends a badge. With
-/// none there is no pill: the price stands right under the title.
+/// "Unlock Ghar AI" by default; the backend's "1-Day [FREE] Trial" when it
+/// sends its own parts. With no badge there is no pill: the price stands
+/// right under the title.
 class _Heading extends StatelessWidget {
   const _Heading({required this.config, required this.accent});
 
@@ -378,7 +656,8 @@ class _Heading extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final TextStyle? style = theme.textTheme.headlineSmall?.copyWith(
-      fontWeight: FontWeight.w700,
+      fontSize: 26,
+      fontWeight: FontWeight.w600,
     );
 
     return Semantics(
@@ -429,7 +708,7 @@ class _Rating extends StatelessWidget {
     const Color gold = Color(0xFFF5A623);
 
     return Semantics(
-      label: 'Rated $value out of 5. $caption',
+      label: AppLocalizations.of(context).ratingLabel(value, caption),
       excludeSemantics: true,
       child: Wrap(
         alignment: WrapAlignment.center,
@@ -500,8 +779,8 @@ class _PreviewCard extends StatelessWidget {
 
   /// Of the screen's width, and the most of its height: the title and the
   /// price must stay in sight above the pay button.
-  static const double _widthFraction = 0.82;
-  static const double _maxHeightFraction = 0.37;
+  static const double _widthFraction = 0.62;
+  static const double _maxHeightFraction = 0.40;
 
   final double aspectRatio;
   final Widget child;
@@ -516,11 +795,23 @@ class _PreviewCard extends StatelessWidget {
           maxHeight: screen.height * _maxHeightFraction,
           ratio: aspectRatio,
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: ColoredBox(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest,
-            child: child,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.18),
+                blurRadius: 28,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              child: child,
+            ),
           ),
         ),
       ),
@@ -634,7 +925,7 @@ class _PreviewVideoState extends State<_PreviewVideo> {
   Widget _player(ColorScheme colors, String? poster) {
     return Semantics(
       identifier: 'paywall_video',
-      label: 'Preview video',
+      label: AppLocalizations.of(context).previewVideoLabel,
       button: true,
       child: GestureDetector(
         onTap: _toggle,
@@ -687,77 +978,65 @@ class _PreviewVideoState extends State<_PreviewVideo> {
   }
 }
 
-class _Features extends StatelessWidget {
-  const _Features({required this.config, required this.accent});
-
-  final RemoteConfig config;
-  final _Accent accent;
+/// Where the price stands while the plan is asked for.
+class _PlanLoading extends StatelessWidget {
+  const _PlanLoading();
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final List<String> features = config.features;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        for (int i = 0; i < features.length; i++)
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Column(
-                children: <Widget>[
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: accent.container,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: _ConfigIcon(
-                        value: config.featureIcon(i),
-                        fallback: Icons.check_rounded,
-                        size: 20,
-                        color: accent.onContainer,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    features[i],
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.labelMedium,
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
+    return const Padding(
+      padding: EdgeInsets.symmetric(vertical: 28),
+      child: SizedBox.square(
+        dimension: 28,
+        child: CircularProgressIndicator(strokeWidth: 3),
+      ),
     );
   }
 }
 
-/// The monthly price struck through beside the trial price, large.
+/// The recurring price struck through beside the trial price, large.
 class _Price extends StatelessWidget {
-  const _Price({required this.config, required this.accent});
+  const _Price({
+    required this.config,
+    required this.plan,
+    required this.accent,
+  });
 
   final RemoteConfig config;
+  final PaywallPlan plan;
   final _Accent accent;
+
+  /// The amount's size in logical pixels: the largest text on the screen.
+  static const double _amountSize = 92;
+  static const String _rupee = '₹';
+
+  /// "₹3" → "3": the sign is drawn on its own, smaller.
+  static String _amountOf(String label) =>
+      label.startsWith(_rupee) ? label.substring(_rupee.length) : label;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
+    final AppLocalizations l = AppLocalizations.of(context);
     return Semantics(
-      label: '${config.trialPriceLabel} today, '
-          'then ${config.recurringPriceLabel} a month',
+      label: switch (plan.period) {
+        PlanPeriod.month =>
+          l.priceLabelMonth(plan.trialPriceLabel, plan.recurringPriceLabel),
+        PlanPeriod.week =>
+          l.priceLabelWeek(plan.trialPriceLabel, plan.recurringPriceLabel),
+      },
       excludeSemantics: true,
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+      Row(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
           if (config.showStrikePrice) ...<Widget>[
             Text(
-              config.recurringPriceLabel,
+              plan.recurringPriceLabel,
               style: theme.textTheme.titleLarge?.copyWith(
                 color: colors.onSurfaceVariant,
                 decoration: TextDecoration.lineThrough,
@@ -767,18 +1046,55 @@ class _Price extends StatelessWidget {
             const SizedBox(width: 14),
           ],
           Flexible(
+            // The price is the hero of the screen: a large amount with a
+            // smaller rupee sign raised beside it, as price tags are set.
+            // Shrinks to fit for a longer amount (₹49.50) or large text.
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                config.trialPriceLabel,
-                style: theme.textTheme.displayLarge?.copyWith(
-                  color: accent.color,
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(top: _amountSize * 0.16),
+                    child: Text(
+                      _rupee,
+                      style: TextStyle(
+                        color: accent.color,
+                        fontSize: _amountSize * 0.33,
+                        fontWeight: FontWeight.w700,
+                        height: 1,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Text(
+                    _amountOf(plan.trialPriceLabel),
+                    key: const ValueKey<String>('paywall_price_amount'),
+                    style: TextStyle(
+                      color: accent.color,
+                      fontSize: _amountSize,
+                      fontWeight: FontWeight.w800,
+                      height: 1,
+                      letterSpacing: -3,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
+        ],
+      ),
+      // A marigold underline: the price tag's mark (6D).
+      const SizedBox(height: 6),
+      Container(
+        width: 90,
+        height: 8,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF2B455),
+          borderRadius: BorderRadius.circular(4),
+        ),
+      ),
         ],
       ),
     );
@@ -879,7 +1195,8 @@ class _PurchaseError extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final AppFailure failure = describeError(error);
+    final AppFailure failure =
+        describeError(error, AppLocalizations.of(context));
     return Semantics(
       liveRegion: true,
       child: Text(
@@ -908,11 +1225,12 @@ class _Processing extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
+    final AppLocalizations l = AppLocalizations.of(context);
     final String title = switch (stage) {
       CheckoutStage.openingApp =>
-        app == null ? 'Opening your UPI app' : 'Opening ${app!.name}',
-      CheckoutStage.confirming => 'Confirming your payment',
-      _ => 'Getting your payment ready',
+        app == null ? l.payOpeningUpi : l.payOpeningApp(app!.name),
+      CheckoutStage.confirming => l.payConfirming,
+      _ => l.payPreparing,
     };
     return Material(
       color: theme.scaffoldBackgroundColor,
@@ -933,7 +1251,13 @@ class _Processing extends StatelessWidget {
                         color: colors.primary,
                       ),
                     ),
-                    const BrandLogo(size: 56),
+                    // While the UPI app opens, its own icon, when Android
+                    // gave one; else the brand.
+                    if (stage == CheckoutStage.openingApp &&
+                        app?.icon != null)
+                      _UpiAppIcon(app: app, size: 56)
+                    else
+                      const BrandLogo(size: 56),
                   ],
                 ),
               ),
@@ -950,7 +1274,7 @@ class _Processing extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'This takes a few seconds. Please keep the app open.',
+                l.payKeepOpen,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyLarge?.copyWith(
                   color: colors.onSurfaceVariant,
@@ -964,16 +1288,23 @@ class _Processing extends StatelessWidget {
   }
 }
 
+/// The UPI apps on the phone, each with its own icon, opened from the
+/// "Paying with" row (or by Pay Now when there is none, to say what to
+/// install). The app Pay Now would use is first and ticked.
 class _UpiSheet extends StatelessWidget {
   const _UpiSheet({
     required this.apps,
     required this.current,
     required this.title,
+    required this.subtitle,
   });
 
   final List<UpiApp> apps;
   final UpiApp? current;
   final String title;
+
+  /// `paywall_upi_select_text`, over the list of apps.
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -994,12 +1325,21 @@ class _UpiSheet extends StatelessWidget {
                 ),
               ),
             ),
-            if (apps.isEmpty)
+            if (apps.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  subtitle,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              )
+            else
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                 child: Text(
-                  'No UPI app was found on this phone. Install PhonePe, '
-                  'Google Pay, Paytm or BHIM, then come back.',
+                  AppLocalizations.of(context).noUpiApp,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -1012,11 +1352,7 @@ class _UpiSheet extends StatelessWidget {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  leading: CircleAvatar(
-                    backgroundColor: theme.colorScheme.primaryContainer,
-                    foregroundColor: theme.colorScheme.onPrimaryContainer,
-                    child: Text(app.name.characters.first),
-                  ),
+                  leading: _UpiAppIcon(app: app, size: 44),
                   title: Text(app.name),
                   trailing: app.packageName == current?.packageName
                       ? Icon(Icons.check, color: theme.colorScheme.primary)
@@ -1133,37 +1469,20 @@ Size previewCardSize({
 /// none, which keeps the screen exactly as it is without the setting.
 @immutable
 class _Accent {
-  const _Accent({
-    required this.color,
-    required this.onColor,
-    required this.container,
-    required this.onContainer,
-  });
+  const _Accent({required this.color, required this.onColor});
 
   factory _Accent.of(Color? backend, ColorScheme colors) {
     if (backend == null) {
-      return _Accent(
-        color: colors.primary,
-        onColor: colors.onPrimary,
-        container: colors.primaryContainer,
-        onContainer: colors.onPrimaryContainer,
-      );
+      return _Accent(color: colors.primary, onColor: colors.onPrimary);
     }
     // Text on the pill must stay readable whatever colour is sent.
     final Color on =
         ThemeData.estimateBrightnessForColor(backend) == Brightness.dark
             ? Colors.white
             : Colors.black;
-    return _Accent(
-      color: backend,
-      onColor: on,
-      container: backend.withValues(alpha: 0.15),
-      onContainer: backend,
-    );
+    return _Accent(color: backend, onColor: on);
   }
 
   final Color color;
   final Color onColor;
-  final Color container;
-  final Color onContainer;
 }

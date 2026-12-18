@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import '../l10n/app_localizations.dart';
+import 'my_plan.dart';
+
 /// One page of the carousel on the mobile-number screen.
 class LoginSlide {
   const LoginSlide({required this.imageUrl, this.title = ''});
@@ -21,10 +24,10 @@ class RemoteConfig {
   const RemoteConfig({
     this.appName = 'Ghar AI',
     this.logoUrl,
-    this.seedColor = const Color(0xFF6D28D9),
-    this.paywallTitlePrefix = '1-Day',
+    this.seedColor = const Color(0xFF4A2BC2),
+    this.paywallTitlePrefix = 'Unlock {app}',
     this.paywallTitleBadge = '',
-    this.paywallTitleSuffix = 'Trial',
+    this.paywallTitleSuffix = '',
     this.ratingValue = '',
     this.ratingCaption = '',
     this.previewImageUrl,
@@ -46,13 +49,18 @@ class RemoteConfig {
     this.showStrikePrice = false,
     this.accentColor,
     this.autoPayText = '',
+    this.autoPayTextMonth = '',
+    this.autoPayTextWeek = '',
+    this.defaultAutoPayTextMonth = defaultAutoPayText,
+    this.defaultAutoPayTextWeek = defaultAutoPayTextWeekly,
     this.socialProofs = const <String>[],
     this.socialProofIcon = '',
-    this.ctaText = 'Try Now',
+    this.ctaText = 'Pay Now {trial}',
     this.upiSelectText = 'Select UPI App',
     this.upiSheetTitle = 'Pay with UPI AutoPay',
     this.loginSlides = const <LoginSlide>[],
     this.webUrl,
+    this.loginOtpRequired = true,
     this.planId = '',
     this.planName = 'Evos Premium Monthly',
     this.trialAmount = 3,
@@ -68,7 +76,10 @@ class RemoteConfig {
   final Color seedColor;
 
   /// The paywall heading is three parts: text, a filled pill, text.
-  /// A blank [paywallTitleBadge] shows the trial price in the pill.
+  /// A blank [paywallTitleBadge] shows no pill. By default the heading is
+  /// the app's "Unlock {app}" alone; `{app}` is filled with [appName] by
+  /// [RemoteConfig.fromRows]. The backend's prefix and suffix replace it
+  /// only when at least one of them has text.
   final String paywallTitlePrefix;
   final String paywallTitleBadge;
   final String paywallTitleSuffix;
@@ -93,7 +104,8 @@ class RemoteConfig {
   /// A line under the heading. Blank hides it.
   final String paywallSubtitle;
 
-  /// At most four are shown.
+  /// Read but no longer shown (2026-12-17: the paywall is one picture, one
+  /// price and one button). Kept so the rows still parse.
   final List<String> features;
 
   /// One per feature, paired by position: an https image, or a name from the
@@ -107,10 +119,26 @@ class RemoteConfig {
   /// The pill, the large price and the icons. Null uses the theme colour.
   final Color? accentColor;
 
-  /// The sentence that says money is taken every month. `{trial}` and
+  /// The line under the pay button that says money is taken every month,
+  /// and by UPI AutoPay. `{trial}` and
   /// `{recurring}` are replaced with the two prices, so the words cannot
-  /// drift from what is charged. Blank uses [defaultAutoPayText].
+  /// drift from what is charged. Blank uses [defaultAutoPayTextMonth].
+  /// Today's (legacy) plan, and an on-demand monthly one with no
+  /// [autoPayTextMonth] of its own.
   final String autoPayText;
+
+  /// `paywall_autopay_text_month[_<lang>]`: an on-demand monthly plan's
+  /// sentence. Blank uses [autoPayText].
+  final String autoPayTextMonth;
+
+  /// `paywall_autopay_text_week[_<lang>]`: a weekly plan's sentence. Blank
+  /// uses [defaultAutoPayTextWeek], never a monthly sentence.
+  final String autoPayTextWeek;
+
+  /// The app's own sentences in the chosen language (lib/l10n), used when
+  /// the backend sends none. They always name both prices.
+  final String defaultAutoPayTextMonth;
+  final String defaultAutoPayTextWeek;
 
   /// Lines rotated under the price. Empty hides the strip.
   final List<String> socialProofs;
@@ -118,7 +146,9 @@ class RemoteConfig {
   /// Same forms as [featureIcons]. Blank shows a sparkle.
   final String socialProofIcon;
 
-  /// The bottom bar and the UPI app sheet.
+  /// The pay button: a template where `{trial}` (and `{recurring}`) are
+  /// filled with the plan's prices by [ctaTextFor]. Then the UPI app
+  /// sheet's subtitle and title.
   final String ctaText;
   final String upiSelectText;
   final String upiSheetTitle;
@@ -130,6 +160,13 @@ class RemoteConfig {
   /// The page a subscriber lands on, from the `webview_url` row. https only.
   /// Null shows a "come back soon" screen in its place.
   final String? webUrl;
+
+  /// The `login_otp_required` row. False only when the row is the word
+  /// `false`: the number screen then says "Continue" and signs in with the
+  /// number alone. Anything else, a missing row or no network keeps the SMS
+  /// code. The server decides either way: it answers `otp_required` and the
+  /// app sends a code after all.
+  final bool loginOtpRequired;
 
   /// The Cashfree plan. Blank when the server describes the plan inline.
   /// The server reads its own copy when charging; this one is for analytics.
@@ -149,16 +186,103 @@ class RemoteConfig {
   String get trialPriceLabel => formatRupees(trialAmount);
   String get recurringPriceLabel => formatRupees(recurringAmount);
 
-  /// Used whenever the backend sends no [autoPayText], so the paywall always
-  /// says that money is taken every month.
+  /// English, used whenever the backend sends no [autoPayText] and no
+  /// translation was given, so the paywall always says that money is taken
+  /// every month. The same words as `autoPayMonth` in lib/l10n/app_en.arb.
+  /// The trial price stands large above it and on the button.
   static const String defaultAutoPayText =
-      '{trial} today for the first 24 hours, then {recurring} every month by '
-      'UPI AutoPay. Cancel any time in your UPI app.';
+      'then {recurring}/month by UPI AutoPay · Cancel anytime';
 
+  /// The weekly one, as `autoPayWeek` in lib/l10n/app_en.arb.
+  static const String defaultAutoPayTextWeekly =
+      'then {recurring}/week by UPI AutoPay · Cancel anytime';
+
+  /// The pay button's words for [plan]. While the plan is still asked for
+  /// (null) a price in them is not known yet, so a template that names one
+  /// gives nothing: the button waits blank rather than show a wrong price.
+  String ctaTextFor(PaywallPlan? plan) {
+    if (plan == null) {
+      return ctaText.contains('{trial}') || ctaText.contains('{recurring}')
+          ? ''
+          : ctaText;
+    }
+    return _fill(ctaText, plan.trialPriceLabel, plan.recurringPriceLabel);
+  }
+
+  /// Today's plan, from today's rows: monthly, at [recurringAmount].
   String get autoPayStatement =>
-      (autoPayText.isEmpty ? defaultAutoPayText : autoPayText)
-          .replaceAll('{trial}', trialPriceLabel)
-          .replaceAll('{recurring}', recurringPriceLabel);
+      _fill(autoPayText.isEmpty ? defaultAutoPayTextMonth : autoPayText,
+          trialPriceLabel, recurringPriceLabel);
+
+  /// The sentence for [plan], the one plan the paywall shows. A legacy plan
+  /// reads exactly as [autoPayStatement]; an on-demand one uses its
+  /// period's sentence and the server's prices.
+  String autoPayStatementFor(PaywallPlan plan) {
+    if (!plan.onDemand) {
+      return _fill(autoPayText.isEmpty ? defaultAutoPayTextMonth : autoPayText,
+          plan.trialPriceLabel, plan.recurringPriceLabel);
+    }
+    final String template = switch (plan.period) {
+      PlanPeriod.week =>
+        autoPayTextWeek.isEmpty ? defaultAutoPayTextWeek : autoPayTextWeek,
+      PlanPeriod.month => autoPayTextMonth.isNotEmpty
+          ? autoPayTextMonth
+          : (autoPayText.isEmpty ? defaultAutoPayTextMonth : autoPayText),
+    };
+    return _fill(template, plan.trialPriceLabel, plan.recurringPriceLabel);
+  }
+
+  static String _fill(String template, String trial, String recurring) =>
+      template.replaceAll('{trial}', trial).replaceAll('{recurring}', recurring);
+
+  /// The app's own words for every part the backend may word, in the
+  /// language of [l]. The base [RemoteConfig.fromRows] falls back to.
+  factory RemoteConfig.localized(AppLocalizations l) => RemoteConfig(
+        // Filled with the app's name by fromRows, which knows it.
+        paywallTitlePrefix: l.paywallUnlock('{app}'),
+        paywallTitleSuffix: '',
+        features: <String>[
+          l.paywallFeaturePlan,
+          l.paywallFeatureCost,
+          l.paywallFeatureShare,
+          l.paywallFeatureCancel,
+        ],
+        ctaText: l.paywallPayNow('{trial}'),
+        upiSelectText: l.paywallUpiSelect,
+        upiSheetTitle: l.paywallUpiSheetTitle,
+        // The placeholders are handed back as themselves, so the result is a
+        // template like the backend's rows.
+        defaultAutoPayTextMonth: l.autoPayMonth('{recurring}'),
+        defaultAutoPayTextWeek: l.autoPayWeek('{recurring}'),
+      );
+
+  /// Keys whose `<key>_<lang>` row, when not blank, is read in place of the
+  /// plain row for a user in that language: every paywall row and the login
+  /// slides' titles. Blank or missing falls back to the plain row, then to
+  /// the app's own words. Not the name or the prices: one app, one price.
+  static bool isPerLanguageKey(String key) =>
+      key.startsWith('paywall_') || key == 'login_slide_titles';
+
+  /// [rows] with each `<key>_<language>` row that has text laid over its
+  /// `<key>`. `paywall_autopay_text_week_ta` lands on
+  /// `paywall_autopay_text_week`, never on `paywall_autopay_text`.
+  static Map<String, String> localizeRows(
+    Map<String, String> rows,
+    String? language,
+  ) {
+    if (language == null || language.isEmpty) return rows;
+    final String suffix = '_$language';
+    final Map<String, String> out = Map<String, String>.of(rows);
+    for (final MapEntry<String, String> entry in rows.entries) {
+      if (!entry.key.endsWith(suffix)) continue;
+      final String key =
+          entry.key.substring(0, entry.key.length - suffix.length);
+      if (isPerLanguageKey(key) && entry.value.trim().isNotEmpty) {
+        out[key] = entry.value;
+      }
+    }
+    return out;
+  }
 
   /// The icon for feature [index]: blank when the backend has none for it.
   String featureIcon(int index) =>
@@ -171,8 +295,17 @@ class RemoteConfig {
 
   /// From `key -> value` rows. Unknown keys are ignored and bad values fall
   /// back to the default, so a typo in the table can never break a screen.
-  factory RemoteConfig.fromRows(Map<String, String> rows) {
-    const RemoteConfig d = RemoteConfig();
+  ///
+  /// [language] (`AppLanguage.code`) picks the per-language rows (see
+  /// [localizeRows]); [defaults] are the app's own words in that language
+  /// ([RemoteConfig.localized]), English when not given.
+  factory RemoteConfig.fromRows(
+    Map<String, String> allRows, {
+    String? language,
+    RemoteConfig defaults = const RemoteConfig(),
+  }) {
+    final RemoteConfig d = defaults;
+    final Map<String, String> rows = localizeRows(allRows, language);
     String text(String key, String fallback) {
       final String value = rows[key]?.trim() ?? '';
       return value.isEmpty ? fallback : value;
@@ -256,13 +389,19 @@ class RemoteConfig {
     }
 
     final String appName = text('app_name', d.appName);
+    // The backend's heading replaces the app's whole "Unlock {app}" as soon
+    // as either part has text; both blank (or missing) keeps the app's.
+    final bool backendTitle = text('paywall_title_prefix', '').isNotEmpty ||
+        text('paywall_title_suffix', '').isNotEmpty;
+    String title(String key, String fallback) =>
+        (backendTitle ? text(key, '') : fallback).replaceAll('{app}', appName);
     return RemoteConfig(
       appName: appName,
       logoUrl: url('app_logo_url'),
       seedColor: parseColor(rows['theme_color']) ?? d.seedColor,
-      paywallTitlePrefix: optional('paywall_title_prefix', d.paywallTitlePrefix),
+      paywallTitlePrefix: title('paywall_title_prefix', d.paywallTitlePrefix),
       paywallTitleBadge: optional('paywall_title_badge', d.paywallTitleBadge),
-      paywallTitleSuffix: optional('paywall_title_suffix', d.paywallTitleSuffix),
+      paywallTitleSuffix: title('paywall_title_suffix', d.paywallTitleSuffix),
       ratingValue: optional('paywall_rating_value', d.ratingValue),
       ratingCaption: optional('paywall_rating_caption', d.ratingCaption),
       previewImageUrl: url('paywall_preview_image_url'),
@@ -278,6 +417,10 @@ class RemoteConfig {
       showStrikePrice: flag('paywall_show_strike_price', d.showStrikePrice),
       accentColor: parseColor(rows['paywall_accent_color']),
       autoPayText: optional('paywall_autopay_text', d.autoPayText),
+      autoPayTextMonth: optional('paywall_autopay_text_month', ''),
+      autoPayTextWeek: optional('paywall_autopay_text_week', ''),
+      defaultAutoPayTextMonth: d.defaultAutoPayTextMonth,
+      defaultAutoPayTextWeek: d.defaultAutoPayTextWeek,
       socialProofs: list('paywall_social_proofs', d.socialProofs),
       socialProofIcon: optional('paywall_social_proof_icon', d.socialProofIcon),
       ctaText: text('paywall_cta_text', d.ctaText),
@@ -285,6 +428,8 @@ class RemoteConfig {
       upiSheetTitle: text('paywall_upi_sheet_title', d.upiSheetTitle),
       loginSlides: slides(),
       webUrl: url('webview_url'),
+      loginOtpRequired:
+          rows['login_otp_required']?.trim().toLowerCase() != 'false',
       planId: optional('cashfree_plan_id', d.planId),
       planName: text('plan_name', '$appName Premium Monthly'),
       trialAmount: amount('cashfree_trial_amount', d.trialAmount),

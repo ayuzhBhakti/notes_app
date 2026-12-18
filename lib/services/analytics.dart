@@ -212,21 +212,39 @@ class Analytics {
   void otpRequestFailed(String reason) =>
       _track('OTP Request Failed', <String, Object>{'reason': reason});
 
-  /// Ties this device's events to the account, by its server id. The phone
-  /// number itself is never sent.
-  void otpVerified({required String userId, required bool newUser}) {
+  /// Signed in. Ties this device's events to the account, by its server id.
+  /// The phone number itself is never sent. One event for both ways in, so
+  /// every funnel that starts at `OTP Verified` still counts everyone:
+  /// [method] says which (`otp`: a code; `number`: the number alone, while
+  /// the backend's `login_otp_required` is off).
+  void otpVerified({
+    required String userId,
+    required bool newUser,
+    SignInMethod method = SignInMethod.otp,
+  }) {
     _client.send('identify', <String, Object?>{'id': userId});
     _client.send(kFirebaseUser, <String, Object?>{'id': userId});
-    _track('OTP Verified', <String, Object>{'new_user': newUser});
+    _track('OTP Verified', <String, Object>{
+      'new_user': newUser,
+      'method': method.name,
+    });
     // Meta counts registrations, not logins.
     if (newUser) _metaCompleteRegistration('phone');
     _firebase(newUser ? 'sign_up' : 'login', <String, Object>{
-      'method': 'phone',
+      'method': method.firebaseMethod,
     });
   }
 
-  void otpVerifyFailed(String reason) =>
-      _track('OTP Verify Failed', <String, Object>{'reason': reason});
+  /// The sign-in was refused or could not be made. [method] as for
+  /// [otpVerified].
+  void otpVerifyFailed(
+    String reason, {
+    SignInMethod method = SignInMethod.otp,
+  }) =>
+      _track('OTP Verify Failed', <String, Object>{
+        'reason': reason,
+        'method': method.name,
+      });
 
   /// The store-review number signed in. No `identify`: it has no server
   /// account, and every reviewer shares it.
@@ -250,21 +268,28 @@ class Analytics {
   /// An optional update finished downloading in the background.
   void appUpdateDownloaded() => _track('App Update Downloaded');
 
-  void paywallViewed() => _track('Paywall Viewed');
+  /// [language] is `AppLanguage.code`.
+  void paywallViewed({required String language}) =>
+      _track('Paywall Viewed', <String, Object>{'language': language});
 
   /// [upiApp] is the app's public name, such as "PhonePe".
   void upiAppSelected(String upiApp) =>
       _track('UPI App Selected', <String, Object>{'upi_app': upiApp});
 
+  /// [planPeriod] is `month` or `week`, the plan the paywall showed.
   void checkoutStarted({
     required String planId,
     required double amount,
     required String currency,
     required String upiApp,
+    required String planPeriod,
+    required String language,
   }) {
     _track('Checkout Started', <String, Object>{
       'plan_id': planId,
       'upi_app': upiApp,
+      'plan_period': planPeriod,
+      'language': language,
     });
     _client.send('metaInitiateCheckout', <String, Object?>{
       'plan_id': planId,
@@ -275,6 +300,7 @@ class Analytics {
       'currency': currency,
       'value': amount,
       'plan_id': planId,
+      'plan_period': planPeriod,
     });
   }
 
@@ -292,12 +318,14 @@ class Analytics {
     required double amount,
     required String currency,
     required bool simulated,
+    required String planPeriod,
   }) {
     _track('Subscription Succeeded', <String, Object>{
       'plan_id': planId,
       'amount': amount,
       'currency': currency,
       'simulated': simulated,
+      'plan_period': planPeriod,
     });
     if (simulated) return;
     _client.send('metaStartTrial', <String, Object?>{
@@ -309,6 +337,7 @@ class Analytics {
       'currency': currency,
       'value': amount,
       'plan_id': planId,
+      'plan_period': planPeriod,
     });
   }
 
@@ -349,13 +378,44 @@ class Analytics {
         <String, Object>{'kind': kind, 'reason': reason},
       );
 
-  /// [kind] is `naksha` or `kharcha`.
+  /// [kind] is `naksha`, `kharcha` or `model_3d` (the 3D view as a
+  /// picture).
   void houseShared(String kind) =>
       _track('House Plan Shared', <String, Object>{'kind': kind});
 
-  void houseLanguageChanged(String language) => _track(
-        'House Language Changed',
-        <String, Object>{'language': language},
+  /// The 3D tab was opened on a plan of [floors] floors; [mode] is the view
+  /// it opened in, `dollhouse` or `outside`. Made on the phone: no AI, no
+  /// server call.
+  void house3dViewed({required int floors, required String mode}) => _track(
+        'House 3D Viewed',
+        <String, Object>{'floors': floors, 'mode': mode},
+      );
+
+  /// The house pack, one PDF of the plot (covers, 3D views, each floor's
+  /// plan and rooms, the cost), was made on the phone and handed to the share
+  /// sheet. [pages] is its page count, [ms] how long making it took, and
+  /// [withCost] whether it has the cost page. No server call, no AI.
+  void housePackShared({
+    required int floors,
+    required int pages,
+    required int ms,
+    required bool withCost,
+  }) =>
+      _track('House Pack Shared', <String, Object>{
+        'floors': floors,
+        'pages': pages,
+        'ms': ms,
+        'with_cost': withCost,
+      });
+
+  // ---- Language ----
+
+  /// [language] is `AppLanguage.code`; [from] is `onboarding` (the first
+  /// screen of a fresh install) or `settings`. Sent on every Continue, also
+  /// when the language did not change.
+  void languageSelected(String language, {required String from}) => _track(
+        'Language Selected',
+        <String, Object>{'language': language, 'from': from},
       );
 
   // ----
@@ -397,4 +457,18 @@ Future<String?> fetchMetaAnonId() async {
   } catch (_) {
     return null;
   }
+}
+
+/// How a user signed in, as analytics names it.
+enum SignInMethod {
+  /// With the SMS code.
+  otp('phone'),
+
+  /// With the number alone (the backend's `login_otp_required` is off).
+  number('phone_number');
+
+  const SignInMethod(this.firebaseMethod);
+
+  /// Firebase's `method` on `sign_up` and `login`.
+  final String firebaseMethod;
 }

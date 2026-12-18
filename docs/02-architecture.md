@@ -110,6 +110,8 @@ flowchart LR
 | `phoneAuthControllerProvider` | `NotifierProvider<PhoneAuthController, PhoneAuthState>` | Sends and checks the sign-in code; the review number is handled here without the server. Its `phone` being set is what shows the code screen. |
 | `paymentGatewayProvider` | `Provider<PaymentGateway>` | Cashfree when Supabase is configured; otherwise simulated |
 | `upiAppsProvider` | `FutureProvider<List<UpiApp>>` | The UPI apps installed on the phone |
+| `signedInPhoneProvider` | `Provider<String?>` | The number signed in with, from the saved access token's `phone` claim (display only), for Settings |
+| `smsCodeReaderProvider` | `Provider<SmsCodeReader>` | Fills in the sign-in code from the SMS once the user allows it (Android SMS User Consent; [sms_code_service.dart](../lib/services/sms_code_service.dart), channel `com.spacewire.evos/sms_code` in [SmsCodeChannel.kt](../android/app/src/main/kotlin/com/spacewire/evos/smscode/SmsCodeChannel.kt)). Tests override it with `FakeSmsReader` |
 | `onboardingControllerProvider` | `NotifierProvider<OnboardingController, OnboardingState>` | Which stage to show, and whether this is the review account; persists every change; `refresh()` asks the server who has paid (never for the review account). Drives `AppGate`. |
 | `purchaseControllerProvider` | `AsyncNotifierProvider<PurchaseController, void>` | Starts the subscription; holds only loading/error status; `leave()` stops a wait |
 | `appUpdateControllerProvider` | `Provider<AppUpdateController>` | Google Play in-app updates as the backend's policy says; inert off Android, so tests never reach Play. Driven by the `UpdateLifecycle` widget above `AppGate` |
@@ -119,6 +121,7 @@ flowchart LR
 | `houseSessionsProvider` | `AsyncNotifierProvider<HouseSessionsController, List<HouseSession>>` | The user's plots, newest first, read from `house_sessions` (row-level security returns only their own) |
 | `houseQuotaProvider` | `AsyncNotifierProvider<HouseQuotaController, HouseQuota>` | How many plans are left today; kept up to date from every answer of the server |
 | `houseActionsProvider` | `Provider<HouseActions>` | Asks the server for a plan, a change or a cost, and puts the answer into the two providers above |
+| `houseShareProvider` | `Provider<HouseShare>` | Hands a plan or the 3D view (PNG), a cost (text) or the house pack (PDF, `application/pdf`) to the share sheet as a `HouseShareFile`; replaced in tests. The house pack itself ([house_pack.dart](../lib/house/house_pack.dart)) is made on the phone, with no provider and no server call |
 
 The two providers overridden in `main()` throw `UnimplementedError` if read without the override. Tests must override them.
 
@@ -151,7 +154,7 @@ The intent, stated in the service files, is that SDK packages stay behind the se
 | `shared_preferences` | [onboarding_store.dart](../lib/services/onboarding_store.dart), [update_state_store.dart](../lib/services/update_state_store.dart) | Nothing else |
 | `supabase` | [evos_backend.dart](../lib/services/evos_backend.dart) | Nothing else |
 | `in_app_update` | [app_update_gateway.dart](../lib/services/app_update_gateway.dart) | Nothing else. Everything else sees the gateway's own types (`PlayUpdateState`, `UpdateOutcome`) |
-| `url_launcher` | [about_bottom_sheet.dart](../lib/widgets/about_bottom_sheet.dart), [legal_links.dart](../lib/widgets/legal_links.dart) | Nothing else. Opens the `tel:`, `mailto:` and `https:` links of the About sheet and the sign-in screen |
+| `url_launcher` | [legal_links.dart](../lib/widgets/legal_links.dart) (`openLegalPage`, also used by Settings) | Nothing else. Opens the `tel:`, `mailto:`, WhatsApp and `https:` links of Settings and the sign-in screen |
 | `share_plus` | [house_result_screen.dart](../lib/house/house_result_screen.dart) | Nothing else. Behind `houseShareProvider`, so tests can see what would be shared |
 
 For new code: screens and widgets must not call `FirebaseAuth`, `FirebaseFirestore` or Supabase directly. They go through providers.

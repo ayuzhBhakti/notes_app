@@ -43,6 +43,7 @@ There is no account deletion in the app.
 | App version shown in the About sheet, and the installed versionCode for update checks | `package_info_plus` | 10.2.2 |
 | Google Play in-app updates (forced and optional, backend-switched) | `in_app_update` (wraps Play's `app-update` library) | 5.0.0 |
 | Play install referrer | `com.android.installreferrer:installreferrer`, called from `MainActivity.kt` | 2.2 |
+| Sign-in code from the SMS | `com.google.android.gms:play-services-auth-api-phone` (SMS User Consent), called from `smscode/SmsCodeChannel.kt` | 18.1.0 |
 | Analytics | `com.mixpanel.android:mixpanel-android` and `com.facebook.android:facebook-core`, called from Kotlin over a method channel | 8.2.4 / 18.3.0 |
 | Lints | `flutter_lints` | 6.0.0 |
 | End-to-end tests | Maestro CLI (installed in `~/.maestro`, not a pub dependency) | 2.11.0 |

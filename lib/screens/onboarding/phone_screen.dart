@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../models/country.dart';
 import '../../models/remote_config.dart';
 import '../../providers.dart';
@@ -127,7 +128,10 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     final String? phone = normalizeNationalNumber(_country, _phone.text);
     if (phone == null) return;
     FocusScope.of(context).unfocus();
-    ref.read(phoneAuthControllerProvider.notifier).requestCode(_country, phone);
+    // A code, or the number alone while the backend's switch allows it.
+    ref
+        .read(phoneAuthControllerProvider.notifier)
+        .continueWithNumber(_country, phone);
   }
 
   Future<void> _pickCountry() async {
@@ -149,6 +153,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
+    final AppLocalizations l = AppLocalizations.of(context);
     final PhoneAuthState auth = ref.watch(phoneAuthControllerProvider);
     final bool testMode =
         kDebugMode && ref.watch(evosBackendProvider) is UnconfiguredEvosBackend;
@@ -157,6 +162,11 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
     );
     final List<LoginSlide> slides = ref.watch(
       remoteConfigProvider.select((RemoteConfig c) => c.loginSlides),
+    );
+    // Off: "Continue", no SMS line, and the number alone signs in. The
+    // server can still ask for a code, which then opens the code screen.
+    final bool otpRequired = ref.watch(
+      remoteConfigProvider.select((RemoteConfig c) => c.loginOtpRequired),
     );
     final bool hasSlides = slides.isNotEmpty;
     if (!_ready && ref.watch(remoteConfigSettledProvider)) {
@@ -183,29 +193,38 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // With a carousel the brand is already in the header above it.
-        if (!useCarousel) ...<Widget>[
-          const Align(alignment: Alignment.centerLeft, child: BrandLogo()),
-          const SizedBox(height: 28),
-        ],
-        Text(
-          'Welcome to $appName',
-          style: (useCarousel
-                  ? theme.textTheme.headlineSmall
-                  : theme.textTheme.headlineMedium)
-              ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Enter your mobile number to sign in or create your account.',
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: colors.onSurfaceVariant,
+        // Without a carousel the welcome is in the violet header instead.
+        if (useCarousel) ...<Widget>[
+          Text(
+            l.phoneWelcome(appName),
+            style: theme.textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
           ),
-        ),
-        const SizedBox(height: 20),
+          const SizedBox(height: 6),
+          Text(
+            l.phoneSubtitle,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 20),
+        ] else ...<Widget>[
+          const _FeatureTiles(),
+          const SizedBox(height: 22),
+          ExcludeSemantics(
+            child: Text(
+              l.phoneLabel,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w500,
+                fontSize: 14,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         Semantics(
           identifier: 'phone_field',
-          label: 'Mobile number',
+          label: l.phoneLabel,
           child: ValueListenableBuilder<TextEditingValue>(
             valueListenable: _phone,
             builder: (BuildContext context, TextEditingValue value, Widget? _) =>
@@ -213,20 +232,23 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               controller: _phone,
               country: _country,
               onPickCountry: auth.busy ? null : _pickCountry,
-              // Not with a carousel: the keyboard would hide it at once.
-              autofocus: !useCarousel,
+              // Not over a carousel or the header: the keyboard would hide
+              // them at once.
+              autofocus: false,
               enabled: !auth.busy,
               onSubmitted: _submit,
               // Only once ten digits are in: an error while the number is
               // still being typed is noise.
               errorText: _country.isIndia
-                  ? (value.text.length == 10
-                      ? validateIndianMobile(value.text)
+                  ? (value.text.length == 10 &&
+                          validateIndianMobile(value.text) != null
+                      ? l.phoneInvalidIndia
                       : null)
                   // Elsewhere the length is not known, so nothing is called
                   // wrong until it is too long to be a number at all.
-                  : (value.text.length > 15 - _country.dialCode.length
-                      ? validateNationalNumber(_country, value.text)
+                  : (value.text.length > 15 - _country.dialCode.length &&
+                          validateNationalNumber(_country, value.text) != null
+                      ? l.phoneInvalidOther
                       : null),
             ),
           ),
@@ -245,7 +267,7 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Test mode: no SMS is sent.',
+                  l.phoneTestMode,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
@@ -281,24 +303,49 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
                         dimension: 22,
                         child: CircularProgressIndicator(strokeWidth: 2.5),
                       )
-                    : const Text('Send code'),
+                    : Text(otpRequired ? l.sendCode : l.continueLabel),
               ),
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        Text(
-          "We'll send a 6-digit code by SMS.",
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.onSurfaceVariant,
+        if (otpRequired) ...<Widget>[
+          const SizedBox(height: 10),
+          Text(
+            l.phoneSmsNote,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
           ),
-        ),
+        ],
         const SizedBox(height: 14),
         const LegalConsentText(),
         const SizedBox(height: 8),
       ],
     );
+
+    if (!useCarousel) {
+      // The redesign (2026-12-17): a violet header that says what the app
+      // makes, then the form. One scroll, so the keyboard can push the
+      // header up without moving the field out of the tree.
+      return Scaffold(
+        body: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _SignInHeader(appName: appName, compact: keyboardOpen),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 22, 22, 12),
+                  child: form,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Scaffold(
       body: SafeArea(
@@ -354,6 +401,155 @@ class _PhoneScreenState extends ConsumerState<PhoneScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The violet top of the sign-in screen: logo and welcome, then what the
+/// app makes for the user, with a faint house drawn behind.
+class _SignInHeader extends StatelessWidget {
+  const _SignInHeader({required this.appName, required this.compact});
+
+  final String appName;
+
+  /// While the number is typed: only the logo row, so the button stays in
+  /// view above the keyboard.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    final AppLocalizations l = AppLocalizations.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.primary,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(32)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: <Widget>[
+          if (!compact)
+          Positioned(
+            right: -14,
+            bottom: -10,
+            child: Icon(
+              Icons.home_outlined,
+              size: 150,
+              color: colors.onPrimary.withValues(alpha: 0.16),
+            ),
+          ),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(22, 20, 22, compact ? 18 : 30),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const BrandLogo(size: 40),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          l.phoneWelcome(appName),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: colors.onPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!compact) ...<Widget>[
+                  const SizedBox(height: 30),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 300),
+                    child: Text(
+                      l.signInHeadline,
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        color: colors.onPrimary,
+                        fontSize: 28,
+                        height: 1.25,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 300),
+                    child: Text(
+                      l.signInPitch,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontSize: 14,
+                        color: colors.onPrimary.withValues(alpha: 0.82),
+                      ),
+                    ),
+                  ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Plan, 3D model, Cost: the three things a plot gets, as small tiles.
+class _FeatureTiles extends StatelessWidget {
+  const _FeatureTiles();
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l = AppLocalizations.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(child: _FeatureTile(icon: Icons.grid_view_rounded, label: l.houseNaksha)),
+        const SizedBox(width: 10),
+        Expanded(child: _FeatureTile(icon: Icons.view_in_ar_outlined, label: l.signInTile3d)),
+        const SizedBox(width: 10),
+        Expanded(child: _FeatureTile(icon: Icons.currency_rupee_rounded, label: l.houseKharcha)),
+      ],
+    );
+  }
+}
+
+class _FeatureTile extends StatelessWidget {
+  const _FeatureTile({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme colors = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(icon, size: 22, color: colors.primary),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              height: 1.3,
+              color: colors.onSurface,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -415,13 +611,15 @@ class _PhoneField extends StatelessWidget {
       style: digits,
       cursorColor: colors.primary,
       decoration: InputDecoration(
-        hintText: country.isIndia ? '98765 43210' : 'Mobile number',
+        hintText: country.isIndia
+            ? '98765 43210'
+            : AppLocalizations.of(context).phoneLabel,
         hintStyle: digits?.copyWith(
           color: colors.onSurfaceVariant.withValues(alpha: 0.45),
           fontWeight: FontWeight.w500,
         ),
         filled: true,
-        fillColor: colors.surfaceContainerHighest,
+        fillColor: colors.surfaceContainerLowest,
         contentPadding: const EdgeInsets.symmetric(vertical: 18),
         prefixIcon: Padding(
           padding: const EdgeInsets.only(left: 6, right: 12),
@@ -431,7 +629,8 @@ class _PhoneField extends StatelessWidget {
               Semantics(
                 identifier: 'country_picker',
                 button: true,
-                label: 'Country: ${country.name}, +${country.dialCode}',
+                label: AppLocalizations.of(context)
+                    .countryLabel(country.name, country.dialCode),
                 excludeSemantics: true,
                 child: InkWell(
                   onTap: onPickCountry,
@@ -470,9 +669,9 @@ class _PhoneField extends StatelessWidget {
           ),
         ),
         prefixIconConstraints: const BoxConstraints(),
-        border: border(colors.outline, 0),
-        enabledBorder: border(colors.outline, 0),
-        disabledBorder: border(colors.outline, 0),
+        border: border(colors.outlineVariant, 1.5),
+        enabledBorder: border(colors.outlineVariant, 1.5),
+        disabledBorder: border(colors.outlineVariant, 1.5),
         focusedBorder: border(colors.primary, 2),
         errorBorder: border(colors.error, 1.5),
         focusedErrorBorder: border(colors.error, 2),
@@ -526,7 +725,7 @@ class _CountrySheetState extends State<_CountrySheet> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Text(
-                'Choose your country',
+                AppLocalizations.of(context).countryTitle,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -538,7 +737,7 @@ class _CountrySheetState extends State<_CountrySheet> {
                 onChanged: (String value) => setState(() => _query = value),
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'Search country or code',
+                  hintText: AppLocalizations.of(context).countrySearchHint,
                   prefixIcon: const Icon(Icons.search_rounded),
                   filled: true,
                   fillColor: colors.surfaceContainerHighest,
@@ -553,7 +752,7 @@ class _CountrySheetState extends State<_CountrySheet> {
               child: matches.isEmpty
                   ? Center(
                       child: Text(
-                        'No country matches "$_query".',
+                        AppLocalizations.of(context).countryNoMatch(_query),
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -855,7 +1054,8 @@ class _ErrorText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final AppFailure failure = describeError(error);
+    final AppFailure failure =
+        describeError(error, AppLocalizations.of(context));
     return Semantics(
       liveRegion: true,
       child: Text(

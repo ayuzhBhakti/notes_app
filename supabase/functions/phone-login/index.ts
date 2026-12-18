@@ -14,6 +14,11 @@
 // POST, JSON body; the app sends the publishable key as apikey, no user token:
 //   { action: "send",     phone }                 -> 200 { ok, retry_after, challenge_id }
 //   { action: "verify",   phone, challenge_id, code, app_version? } -> 200 session (Supabase Auth's shape)
+//   { action: "number",   phone, app_version? }   -> 200 session, the same as verify, with no code
+//                                                     (only while app_config login_otp_required is
+//                                                     'false'; else 409 otp_required, and always for
+//                                                     the review number and test phones). Rules in
+//                                                     _shared/phone_login_number.ts.
 //   { action: "refresh",  refresh_token }         -> 200 session
 //   { action: "logout",   refresh_token }         -> 200 { ok }
 //   { action: "exchange", supabase_refresh_token, app_version? } -> 200 session  (one-time move from
@@ -27,6 +32,8 @@
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { createServiceClient, getConfigValue, loadConfigMap } from "../_shared/app_config.ts";
 import { configWithin, fast2SmsBody, resolveOtpSmsSettings } from "../_shared/otp_sms.ts";
+import { type Account, type AccountResult, type AccountStore, findOrCreateAccount } from "../_shared/phone_login_account.ts";
+import { numberLogin } from "../_shared/phone_login_number.ts";
 import {
   generateOtp,
   hashIp,
@@ -139,16 +146,9 @@ async function issueSession(
   return json({ ...sessionResponse({ accessToken, refreshToken, userId, phone, now }), is_new_user: isNewUser });
 }
 
-interface Account {
-  user_id: string;
-  blocked: boolean;
-  /** False for an account Supabase made when a code was asked for but never typed. */
-  confirmed?: boolean;
-}
-
 /**
- * Confirms the phone the user has just proved on an account Supabase made before its code was
- * typed, and replaces any password someone may have set on it (review M2). Not a sign-in.
+ * Confirms the phone on an account Supabase made before its code was typed, and replaces any
+ * password someone may have set on it (review M2). Not a sign-in.
  */
 async function secureAccount(ctx: Context, userId: string): Promise<void> {
   const password = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
@@ -164,29 +164,28 @@ async function existingAccount(ctx: Context, phone: string): Promise<Account | n
   return row?.user_id ? row : null;
 }
 
+/** The database and Supabase's admin API behind findOrCreateAccount. */
+function accountStore(ctx: Context): AccountStore {
+  return {
+    lookup: (phone) => existingAccount(ctx, phone),
+    create: async (phone) => {
+      const { data, error } = await ctx.client.auth.admin.createUser({ phone: `+${phone}`, phone_confirm: true });
+      if (data?.user?.id) {
+        log("account_created");
+        return { userId: data.user.id };
+      }
+      return { error: errorCode(error) };
+    },
+    secure: (userId) => secureAccount(ctx, userId),
+  };
+}
+
 /**
  * The user's account for [phone]: the existing one, or a new one created without signing in;
- * "blocked" for a banned or deleted account.
+ * "blocked" for a banned or deleted account. The same for "verify" and "number".
  */
-async function accountFor(ctx: Context, phone: string): Promise<{ userId: string; isNew: boolean } | "blocked"> {
-  const existing = await existingAccount(ctx, phone);
-  if (existing) {
-    if (existing.blocked) return "blocked";
-    // Made by Supabase when a code was asked for but never typed: this is its first sign-in.
-    const isNew = existing.confirmed === false;
-    if (isNew) await secureAccount(ctx, existing.user_id);
-    return { userId: existing.user_id, isNew };
-  }
-  // Creating a user is not a sign-in: Supabase counts monthly active users by sign-ins and refreshes.
-  const { data, error: createError } = await ctx.client.auth.admin.createUser({ phone: `+${phone}`, phone_confirm: true });
-  if (data?.user?.id) {
-    log("account_created");
-    return { userId: data.user.id, isNew: true };
-  }
-  // Created at the same moment by another request: read it back.
-  const again = await existingAccount(ctx, phone);
-  if (again) return again.blocked ? "blocked" : { userId: again.user_id, isNew: false };
-  throw new Error(`create_user ${errorCode(createError)}`);
+function accountFor(ctx: Context, phone: string): Promise<AccountResult> {
+  return findOrCreateAccount(accountStore(ctx), phone);
 }
 
 async function sendSms(ctx: Context, phone: string, code: string): Promise<boolean> {
@@ -284,6 +283,36 @@ async function verify(ctx: Context, body: Record<string, unknown>): Promise<Resp
   return await issueSession(ctx, account.userId, phone, isTest ? "test" : "otp", body.app_version, account.isNew);
 }
 
+/**
+ * Sign-in with the number alone, while login_otp_required is 'false' (owner request 2026-12-17).
+ * The same session as verify. 409 otp_required sends the app to the code screen.
+ */
+async function number(ctx: Context, req: Request, body: Record<string, unknown>): Promise<Response> {
+  const caller = clientIp(req);
+  const outcome = await numberLogin(str(body.phone), {
+    config: ctx.config,
+    ipHash: await hashIp(ctx.secret, networkKey(caller.ip)),
+    recordAttempt: async (attempt) => {
+      const { data, error } = await ctx.client.rpc("phone_login_number_attempt", {
+        p_phone: attempt.phone,
+        p_ip_hash: attempt.ipHash,
+        p_ip_per_hour: attempt.ipPerHour,
+        p_new_per_hour: attempt.newPerHour,
+      });
+      if (error) throw new Error(`number attempt ${errorCode(error)}`);
+      const row = (Array.isArray(data) ? data[0] : data) as { status: string; retry_after: number } | undefined;
+      return { status: row?.status ?? "unknown", retryAfter: row?.retry_after ?? 0 };
+    },
+    account: (phone) => accountFor(ctx, phone),
+  });
+  if (!outcome.ok) {
+    log("number_refused", { reason: outcome.error }, outcome.error === "busy" ? "warn" : "info");
+    return fail(outcome.error, outcome.status, outcome.retryAfter === undefined ? {} : { retry_after: outcome.retryAfter });
+  }
+  log("number_login", { ip_source: caller.source });
+  return await issueSession(ctx, outcome.userId, outcome.phone, "number", body.app_version, outcome.isNew);
+}
+
 async function refresh(ctx: Context, body: Record<string, unknown>): Promise<Response> {
   const token = str(body.refresh_token);
   if (!token) return fail("invalid_session", 401);
@@ -375,6 +404,8 @@ Deno.serve(async (req) => {
         return await send(ctx, req, body);
       case "verify":
         return await verify(ctx, body);
+      case "number":
+        return await number(ctx, req, body);
       case "refresh":
         return await refresh(ctx, body);
       case "logout":

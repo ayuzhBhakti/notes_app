@@ -28,3 +28,8 @@ verify_jwt = false
 # It stores nothing and returns only the decoded ad of the referrer it was sent.
 [functions.meta-install-referrer]
 verify_jwt = false
+
+# The every-minute database job (public.run_on_demand_debits) calls this with no user token. The
+# function checks app_config.debit_cron_secret in x-cron-secret itself.
+[functions.on-demand-debits]
+verify_jwt = false

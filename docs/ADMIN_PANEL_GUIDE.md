@@ -52,25 +52,25 @@ Each field shows a tag: **Default** means it's blank and uses the normal app set
 
 | Field | What it changes | Example |
 |---|---|---|
-| App name | The name on the sign-in and paywall screens | `FilmyFace` |
+| App name | The name on the sign-in screen and in the paywall's default heading ("Unlock <name>"; the paywall has no name header since the 6D redesign, 2026-12-17) | `FilmyFace` |
 | Logo image | The logo. A link to a square image starting with `https://`. Blank shows the first letter of the name | `https://…/logo.png` |
 | Brand colour | Every screen's colours are built from this one colour | `#E11D48` |
 | Website link | Not used by the app since 2026-12-14: subscribers get the home screen, not a web page. The field is still saved, so leave it blank | — |
 | Trial price (today) | What the user pays today for the first 24 hours | `3` |
 | Monthly price | What is charged every month after the trial (read the [price rule](#5-rules-to-remember) first) | `299` |
 | Short tagline | One line under the paywall heading. Optional | `Unlimited movies, one price` |
-| Button text | The main paywall button | `Try Now` |
+| Button text | The one paywall button. `{trial}` becomes today's price. Blank: the app's own "Pay Now ₹3" (since 2026-12-17) | `Pay Now {trial}` |
 
 ### Advanced options
 
 | Group | Field | What it changes |
 |---|---|---|
 | Branding | Highlight colour | The price pill, the big price and the icons. Blank uses the brand colour |
-| Paywall heading | Heading — first part / pill / last part | The big heading, for example "1-Day" + "₹3" pill + "Trial". A blank pill shows the trial price |
+| Paywall heading | Heading — first part / pill / last part | The big heading, for example "1-Day" + "FREE" pill + "Trial". First and last part both blank: the app's own "Unlock <app name>" (since 2026-12-17). A blank pill shows no pill |
 | Trust and social proof | Rating, Rating caption | A star rating line. Blank hides it |
 | | Social proof lines | Short lines that change every 3 seconds under the price. Put `\|` between lines |
 | | Social proof icon | The icon beside those lines |
-| Features | 4 rows of icon + label | The list of benefits on the paywall. Click the round icon to choose one |
+| Features | 4 rows of icon + label | **Not shown by the app since 2026-12-17** (the paywall has no feature badges); app versions already installed still show them. Click the round icon to choose one |
 | Preview media | Preview image, Preview video, Video shape | The picture or video on the paywall. Video shape is `9:16` (tall) or `16:9` (wide) |
 | Options | Strike through the monthly price | Shows the monthly price crossed out next to the trial price |
 | Payment wording | Auto-pay sentence | The sentence saying money is taken every month. Write `{trial}` and `{recurring}` where the prices go |

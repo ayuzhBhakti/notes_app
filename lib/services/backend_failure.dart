@@ -18,6 +18,12 @@ enum BackendError {
 
   /// Asked to start a subscription for someone who already has access.
   alreadySubscribed,
+
+  /// The checkout said it showed a plan (`shown_period`, `shown_amount`)
+  /// that is no longer the one the server would charge: a 409 with
+  /// `{"error":"plan_changed"}`. The paywall asks again and the user decides;
+  /// the payment is never retried by itself.
+  planChanged,
   server,
 }
 

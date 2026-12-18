@@ -114,11 +114,12 @@ Sent by the home screen ([house_home_screen.dart](../lib/house/house_home_screen
 | `House Home Viewed` | The home screen opens. Every launch of a signed-in phone | none |
 | `House History Viewed` | The History tab is opened | `plots`: how many plots are listed |
 | `House Plot Opened` | A plot is opened from History | `has_plan`, `has_cost` |
-| `House Plan Requested` | A plan, a change or a cost is sent to the server | `kind`: `naksha` (a plan), `change` (a changed plan) or `kharcha` (a cost). `new_plot`. For a new plan, also `has_notes` (wishes were written), `upper_floors`, `quality` (`basic`, `standard`, `premium`) and `scope` (`full`, `structure`, `finishing`). A change sends only `kind` |
-| `House Plan Made` | The server made the plan, change or cost | `kind`, `by_ai` (the AI wrote it, not the built-in rules), `plans_left` (plans left today). `notes_applied` when the answer says whether the wishes were used |
+| `House Plan Requested` | A plan, a change or a cost is sent to the server | `kind`: `naksha` (a plan), `change` (new choices), `another` (another design of the same choices) or `kharcha` (a cost). `new_plot`. For a new plan, also `choices_set` (how many choices were set rather than left on Auto; since 2026-12-17, replacing `has_notes`), `upper_floors`, `quality` (`basic`, `standard`, `premium`) and `scope` (`full`, `structure`, `finishing`). A change sends only `kind` |
+| `House Plan Made` | The server made the plan, change or cost | `kind`, `plans_left` (plans left today), and for a plan `design` (which design of the choices, from 0) and `plan_notes` (how many things the plan could not give). Since 2026-12-17 plans are made by code with no AI, so `by_ai` and `notes_applied` are no longer sent |
 | `House Plan Failed` | The request was refused or failed | `kind`, `reason`: the house error's name (`dailyLimit`, `invalidInput`, `changesUnavailable`, `changesFailed`, `changesNotApplied`, `failed`) or the backend's own error code (such as `network` or `signedOut`). Never the message |
-| `House Plan Shared` | A plan (as a picture) or a cost (as text) went to the share sheet | `kind`: `naksha` or `kharcha` |
-| `House Language Changed` | The language was changed in Settings | `language`: `hi` or `en` |
+| `House Plan Shared` | A plan (as a picture), a cost (as text) or the 3D view (as a picture, since 2026-12-17) went to the share sheet. (`render`, the AI picture's kind, was sent for one day only and is gone with it.) | `kind`: `naksha`, `kharcha` or `model_3d` |
+| `House 3D Viewed` | The 3D tab of a plot with a plan was opened (2026-12-17). Once per opening of the tab, from the tap, never from `build`; going back to the tab sends it again. The model is made on the phone: no AI or server call follows | `floors`: how many floors the plan has. `mode`: the view the tab opens in, `dollhouse` (Inside) or `outside`. Firebase: `house_3d_viewed` |
+| `House Pack Shared` | The house pack (one PDF of the plot, made on the phone, 2026-12-17) was made and handed to the share sheet, from `house_pack_button` on the Plan or 3D tab. Sent once the PDF is made, before the sheet opens; never from `build`, never awaited. No server or AI call | `floors`: the plan's floors. `pages`: the PDF's pages (2 + floors, + 1 with a cost). `ms`: how long making it took, from the tap. `with_cost`: whether it has the cost page. Firebase: `house_pack_shared` |
 | `Profile Viewed` | The Settings screen (the Profile screen) opens | none |
 
 ### Notes (no longer sent)
@@ -140,26 +141,28 @@ None of these carry the mobile number or the sign-in code.
 | Event | When it fires | Properties |
 |-------|---------------|------------|
 | `Phone Entry Viewed` | The mobile-number screen opens, including on return from the code screen and after log out | none |
-| `OTP Requested` | "Send code" or "Resend code" is tapped | `resend`: `true` from the code screen. `country`: ISO code of the number's country, such as `IN` |
+| `OTP Requested` | "Send code" or "Resend code" is tapped, or "Continue" when the server asks for a code after all. Not sent for a sign-in by number alone | `resend`: `true` from the code screen. `country`: ISO code of the number's country, such as `IN` |
 | `OTP Request Failed` | The code could not be sent | `reason` |
-| `OTP Verified` | The server accepted the code. The person is identified just before | `new_user`: `true` when this number had no account |
-| `OTP Verify Failed` | The code was refused, or the check could not be made | `reason` |
+| `OTP Verified` | Signed in: the server accepted the code, or (since 2026-12-17, while `login_otp_required` is `false`) the number alone. One event for both, so funnels starting here count everyone. The person is identified just before | `new_user`: `true` when this number had no account. `method`: `otp` (a code) or `number` (the number alone) |
+| `OTP Verify Failed` | The code was refused, or the check could not be made; or a sign-in by number alone was refused or failed | `reason`. `method`: `otp` or `number` |
 | `Review Account Signed In` | The review number 9931133385 was signed in with its fixed code, and goes to the home screen with no paywall. Not identified, not a Meta registration | none |
-| `Paywall Viewed` | The paywall opens | none |
-| `UPI App Selected` | A different UPI app is chosen in the sheet | `upi_app`: the app's public name, such as `PhonePe` |
-| `Checkout Started` | "Try Now" is tapped with a UPI app chosen | `plan_id`, `upi_app` |
-| `Subscription Succeeded` | The server confirmed the AutoPay mandate | `plan_id`, `amount`, `currency`, `simulated` |
+| `Language Selected` | A language is confirmed on the language screen: a fresh install's first screen, or Settings' Language row (since 2026-12-16; replaces `House Language Changed`) | `language`: the `AppLanguage` code (`hi`, `hinglish`, `en`, `mr`, `te`, `ta`, `kn`, `ml`). `from`: `onboarding` or `settings` |
+| `Paywall Viewed` | The paywall opens | `language`: the app's language code |
+| `UPI App Selected` | A UPI app is chosen in the sheet that is not the one chosen last time. Since 2026-12-17 (later the same day) the sheet opens from the paywall's "Paying with" row; Pay Now pays with the app in the row without opening it. The first choice is reported even when it is the app the row already showed (the first installed); only a repeat of the last pick is not. Choosing never pays by itself | `upi_app`: the app's public name, such as `PhonePe` |
+| `Checkout Started` | "Pay Now" ("Try Now" before 2026-12-17) is tapped and a UPI app is used | `plan_id`, `upi_app`, `plan_period` (`month` or `week`: the plan the paywall showed), `language` |
+| `Subscription Succeeded` | The server confirmed the AutoPay mandate | `plan_id`, `amount`, `currency`, `simulated`, `plan_period` |
 | `Checkout Cancelled` | The person backed out of the UPI app | `plan_id` |
 | `Checkout Failed` | The payment failed, was still unconfirmed when the app stopped waiting, or could not be started | `plan_id`, `reason` |
 
 - `plan_id` is the backend's `cashfree_plan_id`, or `monthly` when that row is blank.
 - `amount` is what was authorised today, the trial price (₹3 by default), not the monthly price. Later monthly debits happen on the server and are sent by the backend as `Payment Succeeded` ([Server events](#server-events)).
+- `plan_period` is the plan on screen: `week` only when the server's `my_plan` gave a new user the weekly plan; `month` for everyone else, legacy accounts included. A checkout the server refused because its plan moved since the paywall asked fails with `reason` `plan_changed`.
 - `simulated` is `true` only in test mode, a debug build with no backend. Filter on `simulated` = `false` to count revenue.
-- A person who taps "Try Now" but already has a subscription is let in with no `Subscription Succeeded`: nothing was bought.
+- A person who taps "Pay Now" but already has a subscription is let in with no `Subscription Succeeded`: nothing was bought.
 
 ### `reason` values
 
-A `reason` is a short code, never the error's message, which is free text and can contain an email address. It comes from `errorCode` in [errors.dart](../lib/utils/errors.dart): the Firebase error code (`permission-denied`, `network-request-failed`), the backend's own failure code when it sends one (`cashfree_auth_failed`, `email_domain_missing` and the others listed in [09-deep-link-onboarding.md](09-deep-link-onboarding.md#payment)), otherwise the backend error kind (`network`, `wrongCode`, `tooManyRequests`, `countryNotSupported`, `signedOut`, `server`, `notConfigured`), the payment error kind (`declined`, `pending`, `upiAppUnavailable`, `unsupported`) or, for a decline, Cashfree's own code, or otherwise the name of the error's class (`StateError`).
+A `reason` is a short code, never the error's message, which is free text and can contain an email address. It comes from `errorCode` in [errors.dart](../lib/utils/errors.dart): the Firebase error code (`permission-denied`, `network-request-failed`), the backend's own failure code when it sends one (`cashfree_auth_failed`, `email_domain_missing` and the others listed in [09-deep-link-onboarding.md](09-deep-link-onboarding.md#payment)), otherwise the backend error kind (`network`, `wrongCode`, `tooManyRequests`, `countryNotSupported`, `signedOut`, `server`, `notConfigured`; `plan_changed` for a checkout refused because the plan moved), the payment error kind (`declined`, `pending`, `upiAppUnavailable`, `unsupported`) or, for a decline, Cashfree's own code, or otherwise the name of the error's class (`StateError`).
 
 ## Server events
 
@@ -171,6 +174,12 @@ Sent by the edge functions in [supabase/functions/](../supabase/functions/) thro
 | `Payment Failed` | `cashfree-webhook` records a failed debit | `payment_type` (`auto_renewal` or `retry`), `plan_type`, `amount`, `currency`, `via` |
 | `Subscription Cancelled` | Cashfree reports the mandate cancelled or paused (the mandate on the profile only) | `cashfree_status` |
 | `Subscription Expired` | Cashfree reports the mandate expired or completed | `cashfree_status` |
+| `Debit Retry Scheduled` | `on-demand-debits` puts a declined on-demand debit on the retry ladder (only when `debit_retry_enabled` and the period's ladder rows are set) | `source` (`on_demand_debits`), `retry_count`, `amount` (this try), `full_amount`, `discounted`, `max_retries`, `plan_period` (`month`/`week`), `currency`, `failure_type`, `scheduled_for` |
+| `Debit Retry Succeeded` | A ladder try is paid | as above, without `scheduled_for` |
+| `Debit Retry Failed` | A ladder try is declined | as above, plus `will_retry` |
+| `Debit Retry Ended` | The ladder stops for this period | as above, plus `reason`: `after_cycle_end` (past the week's 7 days, or past a month ladder's own span: steps × gap + 2 days), `stale_decline` (a decline settled more than 24 h before the ladder looked at it, so switching the ladder on never reaches back), and the ladder's other stop reasons |
+
+On-demand mandates (since 2026-12-16, built, not deployed; see [ON_DEMAND_AND_WEEKLY_PLAN.md](ON_DEMAND_AND_WEEKLY_PLAN.md)): `Payment Succeeded` and `Payment Failed` are also sent by `on-demand-debits` (`via`: `on_demand_debits`) and carry `plan_period` (`month`/`week`) and `cadence` (`regular`, or `test_daily` for a test phone), plus `retry_count` on a ladder try. A paid week is `plan_type` `monthly` ("a paid period"); split weeks from months by `plan_period`. Meta `Subscribe` goes on a user's first paid period, once, never for a test cadence.
 
 The trial appears twice for a user: `Subscription Succeeded` from the app (the moment the mandate is approved) and `Payment Succeeded` with `payment_type` `trial` from the server. Count one or the other.
 
@@ -193,8 +202,8 @@ The trial and the first monthly debit are two separate Meta events, sent from tw
 | Event | Sent by | When it fires | Parameters |
 |-------|---------|----------------|------------|
 | App install, app open (automatic) | The SDK itself | Once it is configured | The SDK's own |
-| `fb_mobile_complete_registration` | App (`AnalyticsChannel.kt`) | A verified phone code that created the account | `fb_registration_method`: `phone` |
-| `fb_mobile_initiated_checkout` | App | "Try Now" is tapped with a UPI app chosen | `fb_content_id` (the plan), `fb_currency`, and the price as the value |
+| `fb_mobile_complete_registration` | App (`AnalyticsChannel.kt`) | A sign-in (code or number alone) that created the account | `fb_registration_method`: `phone` |
+| `fb_mobile_initiated_checkout` | App | "Pay Now" is tapped and a UPI app is used | `fb_content_id` (the plan), `fb_currency`, and the price as the value |
 | `StartTrial` | App, method channel call `metaStartTrial` | A **real** ₹3 trial authorisation succeeds | `fb_content_id`, `fb_currency`, the trial price as `_valueToSum` |
 | `Subscribe` | Backend, `cashfree-webhook` via `_shared/meta_capi.ts` (Conversions API for App Events, dataset endpoint) | The user's **first** successful monthly debit (`plan_type` `monthly`) is recorded: once per user, on any mandate (`isFirstMonthlyPayment`); a renewal or a failed read sends nothing | `currency` (`INR`), `value` (the amount Cashfree charged, so whatever price the backend set; the configured recurring amount if Cashfree sent none), `user_data.anon_id` (see below), `event_id` the Cashfree payment id (de-dupes a repeated webhook) |
 
@@ -212,9 +221,9 @@ Added 2026-12-16 (owner's decision), in project `notes-f36b3`, Android app `com.
 
 | Event | When | Parameters |
 |-------|------|------------|
-| `sign_up` / `login` | A verified code: a new account / an existing one | `method`: `phone` |
-| `begin_checkout` | Try Now tapped with a UPI app | `currency`, `value` (the trial price), `plan_id` |
-| `start_trial` | A **real** trial authorisation (never a simulated one) | `currency`, `value` (the trial price), `plan_id` |
+| `sign_up` / `login` | A sign-in: a new account / an existing one | `method`: `phone` (a code) or `phone_number` (the number alone, since 2026-12-17) |
+| `begin_checkout` | Pay Now tapped and a UPI app used | `currency`, `value` (the trial price), `plan_id`, `plan_period` |
+| `start_trial` | A **real** trial authorisation (never a simulated one) | `currency`, `value` (the trial price), `plan_id`, `plan_period` |
 
 - **The trial is never `purchase`** (owner's decision, 2026-12-16, same as Meta's `StartTrial`), so Firebase's revenue holds no trial. Nothing server-side is sent to Firebase yet: the monthly debit is not in Firebase.
 - **User id:** the server's account id (`setUserId`) on a verified code, cleared on sign-out. Never the phone number. The review account is not identified.
@@ -223,7 +232,7 @@ Added 2026-12-16 (owner's decision), in project `notes-f36b3`, Android app `com.
 
 Every new user:
 
-`App Opened` → `Install Attributed` → `Meta Ad Attributed` (Meta ad clicks only) → `Phone Entry Viewed` → `OTP Requested` → `OTP Verified` → `Paywall Viewed` → `Checkout Started` → `Subscription Succeeded` → `House Home Viewed`, then from the server `Payment Succeeded` (`trial`, then `auto_renewal` monthly)
+`App Opened` → `Install Attributed` → `Meta Ad Attributed` (Meta ad clicks only) → `Language Selected` (fresh installs) → `Phone Entry Viewed` → `OTP Requested` → `OTP Verified` → `Paywall Viewed` → `Checkout Started` → `Subscription Succeeded` → `House Home Viewed`, then from the server `Payment Succeeded` (`trial`, then `auto_renewal` monthly)
 
 `Deep Link Opened` comes after `App Opened` when the install came from an onboarding link. Filter out `Review Account Signed In` sessions to keep store reviewers, who never reach the paywall, (and `Direct Install Signed In`, sent only by versions before 2026-12-14) out of the subscription funnel.
 

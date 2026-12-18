@@ -1,10 +1,12 @@
 import 'dart:typed_data';
 
 import 'package:evos/house/house_models.dart';
+import 'package:evos/l10n/app_localizations.dart';
 import 'package:evos/house/house_result_screen.dart';
 import 'package:evos/models/onboarding.dart';
 import 'package:evos/services/evos_backend.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,19 +16,25 @@ import 'support/harness.dart';
 // The house-plan home, from a signed-in start, against the fake backend (the
 // sample plans a test-mode build uses). The words are Hindi by default.
 
+/// The app's own words in Hindi, the language these tests run in.
+final AppLocalizations _hindi = lookupAppLocalizations(const Locale('hi'));
+
 const String _makePlan = 'घर का नक्शा बनाएं';
 const String _getCost = 'बनाने का खर्चा जानें';
 
 /// A device already signed in and on the home screen: the review
-/// account, so no subscription is looked up.
-void _signedIn({String? language}) {
+/// account, so no subscription is looked up. The language is Hindi unless
+/// [language] is given; [legacyLanguage] is the key versions before
+/// 2026-12-16 saved the house screens' language under.
+void _signedIn({String language = 'hi', String? legacyLanguage}) {
   SharedPreferences.setMockInitialValues(<String, Object>{
     'onboarding_v1': const OnboardingState(
       stage: OnboardingStage.notes,
       reviewAccount: true,
     ).encode(),
     'evos_session_v1': 'fake-session',
-    'house_language_v1': ?language,
+    if (legacyLanguage == null) 'app_language_v1': language,
+    'house_language_v1': ?legacyLanguage,
   });
 }
 
@@ -35,15 +43,20 @@ Future<void> _fill(
   String pincode = '560058',
   String width = '30',
   String length = '40',
-  String notes = '',
 }) async {
   Future<void> type(String identifier, String text) =>
       tester.enterText(find.bySemanticsIdentifier(identifier), text);
   await type('house_pincode_field', pincode);
   await type('house_width_field', width);
   await type('house_length_field', length);
-  if (notes.isNotEmpty) await type('house_notes_field', notes);
   await tester.pump();
+}
+
+/// From Auto, the stepper's + goes 1, 2, 3...
+Future<void> _bedrooms(WidgetTester tester, int n) async {
+  for (int i = 0; i < n; i++) {
+    await _tap(tester, find.bySemanticsIdentifier('house_choice_bedrooms_more'));
+  }
 }
 
 Future<void> _tap(WidgetTester tester, Finder finder) async {
@@ -53,12 +66,48 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// The app bar's back arrow. `pageBack` finds it by its English tooltip,
+/// which the Hindi screens do not have.
+Future<void> _back(WidgetTester tester) async {
+  await tester.tap(find.byType(BackButton));
+  await tester.pumpAndSettle();
+}
+
 final Finder _drawing = find.bySemanticsIdentifier('house_naksha_drawing');
 
 void main() {
   setUp(_signedIn);
 
   group('the form', () {
+    // Seen on a 360 dp phone (2026-12-16): Malayalam's "Standard" broke in
+    // the middle of the word inside its segment.
+    testWidgets('keeps each build-quality choice on one line in Malayalam',
+        (tester) async {
+      tester.view.physicalSize = const Size(720, 1600);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.reset);
+      _signedIn(language: 'ml');
+      await launch(tester, language: 'ml');
+      // Build quality is under "More options".
+      await _tap(tester, find.bySemanticsIdentifier('house_more_options'));
+
+      final AppLocalizations ml = lookupAppLocalizations(const Locale('ml'));
+      for (final String choice in <String>[
+        ml.houseQualityBasic,
+        ml.houseQualityStandard,
+        ml.houseQualityPremium,
+      ]) {
+        final RenderParagraph text = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('house_quality')),
+            matching: find.text(choice),
+          ),
+        );
+        expect(text.maxLines, 1, reason: choice);
+        expect(text.didExceedMaxLines, isFalse, reason: choice);
+      }
+    });
+
     testWidgets('is the home screen, with the day\'s plans shown',
         (tester) async {
       await launch(tester);
@@ -87,6 +136,8 @@ void main() {
 
       await _fill(tester);
       await _tap(tester, find.text('G+1'));
+      // Build quality is under "More options".
+      await _tap(tester, find.bySemanticsIdentifier('house_more_options'));
       await _tap(tester, find.text('प्रीमियम'));
       await _tap(tester, find.text(_makePlan));
 
@@ -104,9 +155,26 @@ void main() {
       // Never without saying what the drawing is.
       expect(find.textContaining('शुरुआती नक्शा'), findsOneWidget);
 
-      await tester.pageBack();
+      await _back(tester);
       await tester.pumpAndSettle();
       expect(find.text('आज 2 नक्शे बाकी'), findsOneWidget);
+    });
+
+    // "1 plans left today" (owner, 2026-12-17): one plan left reads as one.
+    testWidgets('says one plan, not one plans, when one is left',
+        (tester) async {
+      await launch(tester);
+      for (int i = 0; i < 2; i++) {
+        await _fill(tester);
+        await _tap(tester, find.text(_makePlan));
+        await _back(tester);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('आज 1 नक्शा बाकी'), findsOneWidget);
+      expect(_hindi.housePlansLeft(1), 'आज 1 नक्शा बाकी');
+      final AppLocalizations en = lookupAppLocalizations(const Locale('en'));
+      expect(en.housePlansLeft(1), '1 plan left today');
+      expect(en.housePlansLeft(2), '2 plans left today');
     });
 
     testWidgets('shows the steps while the plan is being made',
@@ -142,7 +210,7 @@ void main() {
       expect(h.backend.kharchaCalls, 1);
       expect(h.backend.nakshaForms, isEmpty);
 
-      await tester.pageBack();
+      await _back(tester);
       await tester.pumpAndSettle();
       expect(find.text('आज 3 नक्शे बाकी'), findsOneWidget);
     });
@@ -186,7 +254,7 @@ void main() {
       await _tap(tester, find.text(_makePlan));
 
       expect(find.bySemanticsIdentifier('house_home'), findsNothing);
-      expect(find.text('Welcome to Ghar AI'), findsOneWidget);
+      expect(find.text(_hindi.phoneWelcome('Ghar AI')), findsOneWidget);
     });
 
     testWidgets('a subscription that ended while the app was open goes to the '
@@ -195,6 +263,7 @@ void main() {
         'onboarding_v1':
             const OnboardingState(stage: OnboardingStage.web).encode(),
         'evos_session_v1': 'fake-session',
+        'app_language_v1': 'hi',
       });
       final Harness h =
           await launch(tester, setup: (FakeBackend b) => b.subscribed = true);
@@ -206,20 +275,21 @@ void main() {
       await _tap(tester, find.text(_makePlan));
 
       expect(find.bySemanticsIdentifier('house_home'), findsNothing);
-      expect(find.text('Try Now'), findsOneWidget);
+      expect(payNowButton, findsOneWidget);
     });
 
-    testWidgets('wishes the plan was made without are owned up to',
-        (tester) async {
+    testWidgets('the choices go with the plan', (tester) async {
       final Harness h = await launch(tester);
-      h.backend.notesApplied = false;
 
-      await _fill(tester, notes: '3 बेडरूम चाहिए');
+      await _fill(tester);
+      await _bedrooms(tester, 3);
+      await _tap(tester, find.bySemanticsIdentifier('house_choice_parking_car1'));
       await _tap(tester, find.text(_makePlan));
 
-      expect(h.backend.nakshaForms.single.notes, '3 बेडरूम चाहिए');
-      expect(find.textContaining('लिखी बातें अभी इस नक्शे में नहीं जुड़'),
-          findsOneWidget);
+      final PlanChoices sent = h.backend.nakshaChoices.single;
+      expect(sent.bedrooms, 3);
+      expect(sent.parking, 'car1');
+      expect(_drawing, findsOneWidget);
     });
   });
 
@@ -251,46 +321,40 @@ void main() {
       expect(h.backend.kharchaCalls, 1);
     });
 
-    testWidgets('can be changed by saying what to change', (tester) async {
+    testWidgets('another design asks for the next design of the same choices',
+        (tester) async {
       final Harness h = await withPlan(tester);
 
       await _tap(tester, find.bySemanticsIdentifier('house_change_button'));
-      expect(find.text('क्या बदलना है?'), findsOneWidget);
-      // Nothing to send yet.
-      expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, 'बनाएं'))
-            .onPressed,
-        isNull,
-      );
-      await tester.enterText(
-        find.bySemanticsIdentifier('house_change_field'),
-        'किचन बड़ा करें',
-      );
-      await tester.pump();
-      await _tap(tester, find.widgetWithText(FilledButton, 'बनाएं'));
 
-      expect(h.backend.changesAsked, <String>['किचन बड़ा करें']);
+      expect(h.backend.changesAsked, <PlanChoices?>[null]);
+      expect(_drawing, findsOneWidget);
+      expect(h.backend.houses.quota.used, 2);
+      expect(find.text(_hindi.houseDesignOf('2', '3')), findsOneWidget);
+    });
+
+    testWidgets('its choices can be changed, and a new plan is made from them',
+        (tester) async {
+      final Harness h = await withPlan(tester);
+
+      await _tap(tester, find.bySemanticsIdentifier('house_change_choices_button'));
+      expect(find.text(_hindi.houseChoicesSheetTitle), findsOneWidget);
+      await _bedrooms(tester, 2);
+      await _tap(tester, find.bySemanticsIdentifier('house_change_confirm'));
+
+      expect(h.backend.changesAsked.single?.bedrooms, 2);
       expect(_drawing, findsOneWidget);
       expect(h.backend.houses.quota.used, 2);
     });
 
-    testWidgets('a change that could not be made says why and keeps the plan',
+    testWidgets('a change that could not be made says so and keeps the plan',
         (tester) async {
       final Harness h = await withPlan(tester);
-      h.backend.houseFailure =
-          const HouseFailure(HouseError.changesNotApplied);
+      h.backend.houseFailure = const HouseFailure(HouseError.changesFailed);
 
       await _tap(tester, find.bySemanticsIdentifier('house_change_button'));
-      await tester.enterText(
-        find.bySemanticsIdentifier('house_change_field'),
-        'कुछ भी',
-      );
-      await tester.pump();
-      await _tap(tester, find.widgetWithText(FilledButton, 'बनाएं'));
 
-      expect(find.textContaining('यह बदलाव नक्शे में नहीं हो पाया'),
-          findsOneWidget);
+      expect(find.textContaining(_hindi.houseErrorChangesFailed), findsOneWidget);
       expect(_drawing, findsOneWidget);
     });
 
@@ -301,9 +365,9 @@ void main() {
         tester,
         overrides: <Override>[
           houseShareProvider.overrideWithValue(
-            ({required String text, Uint8List? png}) async {
+            ({required String text, HouseShareFile? file}) async {
               sharedText = text;
-              sharedPng = png;
+              sharedPng = file?.bytes;
             },
           ),
         ],
@@ -327,7 +391,7 @@ void main() {
 
     testWidgets('is kept in History, and opens from there', (tester) async {
       await withPlan(tester);
-      await tester.pageBack();
+      await _back(tester);
       await tester.pumpAndSettle();
 
       await _tap(tester, find.text('हिस्ट्री'));
@@ -373,14 +437,14 @@ void main() {
       final Harness h = await launch(tester);
       await _fill(tester);
       await _tap(tester, find.text(_makePlan));
-      await tester.pageBack();
+      await _back(tester);
       await tester.pumpAndSettle();
       expect(find.text('आज 2 नक्शे बाकी'), findsOneWidget);
 
       // Log out; the server now answers for someone with nothing made.
       await _tap(tester, find.bySemanticsIdentifier('house_settings_button'));
-      await _tap(tester, find.widgetWithText(OutlinedButton, 'Log out'));
-      await _tap(tester, find.widgetWithText(FilledButton, 'Log out'));
+      await _tap(tester, find.widgetWithText(OutlinedButton, _hindi.logOut));
+      await _tap(tester, find.widgetWithText(FilledButton, _hindi.logOut));
       h.backend.houses.forget();
       await sendCode(tester, '9931133385');
       await enterCode(tester);
@@ -414,7 +478,7 @@ void main() {
 
       await _fill(tester);
       await _tap(tester, find.text(_makePlan));
-      await tester.pageBack();
+      await _back(tester);
       await tester.pumpAndSettle();
       await _tap(tester, find.text('हिस्ट्री'));
 
@@ -439,25 +503,56 @@ void main() {
 
   group('language', () {
     testWidgets('is changed in Settings, and kept', (tester) async {
-      await launch(tester);
+      final Harness h = await launch(tester);
 
       await _tap(tester, find.bySemanticsIdentifier('house_settings_button'));
-      await _tap(tester, find.text('English'));
-      await tester.pageBack();
+      await _tap(tester, find.bySemanticsIdentifier('profile_language'));
+      await _tap(tester, find.bySemanticsIdentifier('language_card_en'));
+      await _tap(tester, find.bySemanticsIdentifier('language_continue'));
+      // Back on Settings, already in English.
+      expect(find.text('Log out'), findsOneWidget);
+      await _back(tester);
       await tester.pumpAndSettle();
 
       expect(find.text('House plan'), findsOneWidget);
       expect(find.text('Make the house plan'), findsOneWidget);
       expect(find.text('3 plans left today'), findsOneWidget);
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('house_language_v1'), 'en');
+      expect(prefs.getString('app_language_v1'), 'en');
+      expect(h.recorder.properties('Language Selected'), <String, Object?>{
+        'language': 'en',
+        'from': 'settings',
+      });
     });
 
     testWidgets('chosen before is the one the app opens in', (tester) async {
-      _signedIn(language: 'en');
+      _signedIn(language: 'ta');
       await launch(tester);
 
+      expect(find.text('வீட்டு வரைபடம் உருவாக்கு'), findsOneWidget);
+    });
+
+    testWidgets('chosen in an older version is kept', (tester) async {
+      _signedIn(legacyLanguage: 'en');
+      await launch(tester, language: null);
+
       expect(find.text('Make the house plan'), findsOneWidget);
+      expect(find.bySemanticsIdentifier('language_continue'), findsNothing);
+    });
+
+    testWidgets('a signed-in user who never chose one gets Hindi, unasked',
+        (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'onboarding_v1': const OnboardingState(
+          stage: OnboardingStage.notes,
+          reviewAccount: true,
+        ).encode(),
+        'evos_session_v1': 'fake-session',
+      });
+      await launch(tester, language: null);
+
+      expect(find.text(_makePlan), findsOneWidget);
+      expect(find.bySemanticsIdentifier('language_continue'), findsNothing);
     });
   });
 
@@ -467,6 +562,7 @@ void main() {
         'onboarding_v1':
             const OnboardingState(stage: OnboardingStage.web).encode(),
         'evos_session_v1': 'fake-session',
+        'app_language_v1': 'hi',
       });
       await launch(tester, setup: (FakeBackend b) => b.subscribed = true);
 

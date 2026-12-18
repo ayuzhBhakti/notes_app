@@ -1,15 +1,36 @@
 // What house-generate does with a request, once it knows who is asking.
 //
-// The database is behind [HouseStore] and the AI behind [AskAi], so the rules that matter are
-// tested without either (house_service.test.ts): a plan costs one of the day's allowance and a
-// cost sheet nothing, an allowance is given back when no plan came of it, a user only ever sees
-// their own plots, and a failure leaves the plan there was before.
+// The database is behind [HouseStore], so the rules that matter are tested without it
+// (house_service.test.ts): a plan costs one of the day's allowance and a cost sheet nothing, an
+// allowance is given back when no plan came of it, a user only ever sees their own plots, and a
+// failure leaves the plan there was before.
+//
+// Plans are made by code only (house_plan_v2.ts), with no AI and no cost per plan (owner's
+// decision, 2026-12-17). The user's wishes are choices (bedrooms, toilets, parking, facing...),
+// not typed text.
 
-import { type AskAi, chooseProgram, type ProgramChoice } from "./house_ai.ts";
 import { costOf, type Kharcha, type RateCard } from "./house_cost.ts";
-import { tidyText, validateInputs } from "./house_inputs.ts";
-import { layoutHouse } from "./house_layout.ts";
+import { validateInputs } from "./house_inputs.ts";
+import { builtUpSqft } from "./house_v2_checks.ts";
+import { type PlanNote, planV2 } from "./house_plan_v2.ts";
+import { type PlanChoices, type ResolvedChoices, validateChoices } from "./house_v2_choices.ts";
 import type { FloorProgram, HouseInputs, Naksha } from "./house_types.ts";
+
+/** What a plan was made from, stored with it (in house_sessions.program): for "another design",
+ * for a change of choices, and for the notes shown again from History. */
+export interface PlanRecord {
+  version: 2;
+  choices: ResolvedChoices;
+  variant: number;
+  variants: number;
+  notes: PlanNote[];
+}
+
+function planRecord(program: unknown): PlanRecord | null {
+  if (!program || typeof program !== "object" || Array.isArray(program)) return null;
+  const record = program as Partial<PlanRecord>;
+  return record.version === 2 && record.choices ? record as PlanRecord : null;
+}
 
 export type NakshaStatus = "PROCESSING" | "READY" | "FAILED";
 
@@ -20,8 +41,8 @@ export interface StoredSession {
   inputs: Record<string, unknown>;
   naksha_status: NakshaStatus | null;
   naksha: Naksha | null;
-  /** The rooms behind the drawing. Kept for change requests; not sent to the app. */
-  program: FloorProgram[] | null;
+  /** What the plan was made from: a [PlanRecord] (older plots: the AI-era room list, unused). */
+  program: PlanRecord | FloorProgram[] | null;
   naksha_source: "ai" | "rules" | null;
   kharcha: Kharcha | null;
   created_at: string;
@@ -47,8 +68,6 @@ export interface HouseStore {
 
 export interface HouseDeps {
   store: HouseStore;
-  /** Null when no AI key is set. */
-  ask: AskAi | null;
   /** Plans (new or changed) a user may make a day. */
   dailyLimit: number;
   /**
@@ -66,7 +85,6 @@ export interface HouseReply {
 
 /** A cost sheet is free, but a row is still a row: nobody needs more plots a day than this. */
 const MAX_SESSIONS_PER_DAY = 40;
-const MAX_CHANGES_LENGTH = 500;
 /** Everything that makes something. "quota" only reads a number. */
 const PAID_ACTIONS: ReadonlySet<unknown> = new Set(["naksha", "regenerate", "kharcha"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -84,9 +102,17 @@ function publicSession(session: StoredSession): Record<string, unknown> {
     naksha: session.naksha,
     naksha_source: session.naksha_source,
     kharcha: session.kharcha,
+    plan: publicPlan(session.program),
     created_at: session.created_at,
     updated_at: session.updated_at,
   };
+}
+
+/** The plan's choices, design number and notes, as the app shows them; null for older plots. */
+function publicPlan(program: unknown): Record<string, unknown> | null {
+  const record = planRecord(program);
+  if (!record) return null;
+  return { choices: record.choices, variant: record.variant, variants: record.variants, notes: record.notes };
 }
 
 /** The form back in the request's own names, as it is stored and shown again. */
@@ -128,6 +154,44 @@ async function refund(deps: HouseDeps, userId: string): Promise<void> {
   }
 }
 
+/**
+ * Makes the plan of [inputs] from [choices], saves it and its record, and (when the plot already has
+ * a cost) works the cost out again on the plan's built-up area. Throws on a database failure.
+ */
+async function savePlan(
+  deps: HouseDeps,
+  userId: string,
+  sessionId: string,
+  inputs: HouseInputs,
+  choices: PlanChoices,
+  oldKharcha: Kharcha | null,
+): Promise<StoredSession> {
+  const made = planV2(inputs, choices);
+  const record: PlanRecord = {
+    version: 2,
+    choices: made.choices,
+    variant: made.variant,
+    variants: made.variants,
+    notes: made.notes,
+  };
+  const fields: Partial<StoredSession> = {
+    naksha_status: "READY",
+    naksha: made.naksha as unknown as Naksha,
+    program: record,
+    naksha_source: "rules",
+  };
+  if (oldKharcha) {
+    // The cost of a plot with a plan is worked out on what the plan builds, not on the whole plot.
+    try {
+      fields.kharcha = costOf(inputs, await deps.store.loadRates(), builtUpSqft(made.naksha));
+    } catch {
+      deps.log("rates_unavailable", {}, "warn");
+    }
+  }
+  deps.log("naksha_made", { template: made.template, variant: made.variant, notes: made.notes.length });
+  return await deps.store.updateSession(userId, sessionId, fields);
+}
+
 async function makeNaksha(deps: HouseDeps, userId: string, body: Record<string, unknown>): Promise<HouseReply> {
   // For a plot there already is (one that only had its cost worked out), or from the form.
   let existing: StoredSession | null = null;
@@ -142,27 +206,21 @@ async function makeNaksha(deps: HouseDeps, userId: string, body: Record<string, 
   const checked = validateInputs(existing ? existing.inputs : body.inputs);
   if (!checked.ok) return existing ? fail(500, "generate_failed") : fail(400, "invalid_input", { field: checked.field });
   const inputs = checked.inputs;
+  const chosen = validateChoices(body.choices);
+  if (!chosen.ok) return fail(400, "invalid_input", { field: chosen.field ?? "choices" });
 
   const used = await deps.store.takeQuota(userId, deps.dailyLimit);
   if (used < 0) return fail(429, "daily_limit", { quota: await currentQuota(deps, userId) });
 
   let sessionId: string | null = null;
   let ready: StoredSession;
-  let choice: ProgramChoice;
   try {
     // Saved before it is made, so a plan the reply never reaches the phone for is still in History.
     const session = existing
       ? await deps.store.updateSession(userId, existing.id, { naksha_status: "PROCESSING" })
       : await deps.store.createSession(userId, { inputs: toForm(inputs), naksha_status: "PROCESSING" });
     sessionId = session.id;
-    // An AI answer that cannot be used is no failure here: the rules make the plan, and it counts.
-    choice = await chooseProgram(deps.ask, { inputs });
-    ready = await deps.store.updateSession(userId, session.id, {
-      naksha_status: "READY",
-      naksha: layoutHouse(inputs, choice.program),
-      program: choice.program,
-      naksha_source: choice.source,
-    });
+    ready = await savePlan(deps, userId, session.id, inputs, chosen.choices, existing?.kharcha ?? null);
   } catch {
     // Nothing was saved as made, so the allowance goes back. Once, and only from here: after the
     // plan is saved nothing below can take it back.
@@ -173,70 +231,70 @@ async function makeNaksha(deps: HouseDeps, userId: string, body: Record<string, 
     }
     return fail(500, "generate_failed", { quota: await safeQuota(deps, userId) });
   }
-  deps.log("naksha_made", { source: choice.source, ai: choice.ai });
   return {
     status: 200,
     body: {
       session: publicSession(ready),
       quota: quotaOf(deps.dailyLimit, used),
-      // Whether what the user wrote was acted on: null when they wrote nothing.
-      notes_applied: inputs.notes === "" ? null : choice.source === "ai",
+      // App versions from before the choices still send typed wishes; they are no longer read.
+      notes_applied: inputs.notes === "" ? null : false,
     },
   };
 }
 
+/**
+ * A plot's plan again: with new choices, or the next design of the same choices ("another
+ * design"). One of the day's plans; given back when nothing came of it.
+ */
 async function changeNaksha(deps: HouseDeps, userId: string, body: Record<string, unknown>): Promise<HouseReply> {
-  const changes = typeof body.changes === "string" ? tidyText(body.changes) : "";
-  if (!changes || changes.length > MAX_CHANGES_LENGTH) return fail(400, "invalid_input", { field: "changes" });
   const sessionId = typeof body.session_id === "string" ? body.session_id : "";
   if (!UUID.test(sessionId)) return fail(400, "invalid_input", { field: "session_id" });
+  // App versions from before the choices send a typed change, which only the AI could read.
+  if (body.choices === undefined && body.another === undefined) return fail(503, "changes_unavailable");
+  if (body.another !== undefined && body.another !== true) return fail(400, "invalid_input", { field: "another" });
+  const chosen = validateChoices(body.choices);
+  if (!chosen.ok) return fail(400, "invalid_input", { field: chosen.field ?? "choices" });
 
   const stored = await deps.store.findSession(userId, sessionId);
   if (!stored) return fail(404, "not_found");
-  if (!stored.program || !stored.naksha) return fail(409, "no_plan");
-  // Only the AI can read "make the kitchen bigger": without it there is nothing to change with.
-  if (!deps.ask) return fail(503, "changes_unavailable");
+  if (!stored.naksha) return fail(409, "no_plan");
   const checked = validateInputs(stored.inputs);
   if (!checked.ok) return fail(500, "generate_failed");
+  const record = planRecord(stored.program);
+  // New choices start again at the first design; "another design" keeps them and moves on one.
+  const base: PlanChoices = record ? { ...record.choices } : {};
+  const choices: PlanChoices = body.choices !== undefined
+    ? { ...base, ...chosen.choices, variant: chosen.choices.variant ?? 0 }
+    : { ...base, variant: record ? (record.variant + 1) % Math.max(1, record.variants) : 1 };
 
   const used = await deps.store.takeQuota(userId, deps.dailyLimit);
   if (used < 0) return fail(429, "daily_limit", { quota: await currentQuota(deps, userId) });
 
-  // The plan itself is only replaced by the last write below, so until then "putting it back" is
-  // putting its status back.
-  const keepOldPlan = () => deps.store.updateSession(userId, sessionId, { naksha_status: "READY" });
   let ready: StoredSession;
   try {
     await deps.store.updateSession(userId, sessionId, { naksha_status: "PROCESSING" });
-    const choice = await chooseProgram(deps.ask, { inputs: checked.inputs, previous: stored.program, changes });
-    if (choice.ai === "unusable") {
-      // The model was asked, and paid for, and gave nothing that can be drawn. The plan is NOT given
-      // back: whoever words a change so that it always ends here would otherwise run up the AI
-      // bill without ever using their day's allowance.
-      deps.log("changes_not_applied", {}, "warn");
-      const kept = await keepOldPlan();
-      return fail(422, "changes_not_applied", { session: publicSession(kept), quota: quotaOf(deps.dailyLimit, used) });
-    }
-    if (choice.ai !== "used") throw new Error("no answer");
-    ready = await deps.store.updateSession(userId, sessionId, {
-      naksha_status: "READY",
-      naksha: layoutHouse(checked.inputs, choice.program),
-      program: choice.program,
-      naksha_source: "ai",
-    });
+    ready = await savePlan(deps, userId, sessionId, checked.inputs, choices, stored.kharcha);
   } catch {
-    // No answer came (an outage, a timeout), or the database failed: nothing the user did, so the
-    // allowance goes back, once, and the old plan stays.
+    // A database failure: nothing the user did, so the allowance goes back, once, and the old plan
+    // stays (it is only replaced by the last write).
     deps.log("changes_failed", {}, "warn");
     await refund(deps, userId);
-    const kept = await keepOldPlan().catch(() => null);
+    const kept = await deps.store.updateSession(userId, sessionId, { naksha_status: "READY" }).catch(() => null);
     return fail(kept ? 502 : 500, kept ? "changes_failed" : "generate_failed", {
       ...(kept ? { session: publicSession(kept) } : {}),
       quota: await safeQuota(deps, userId),
     });
   }
-  deps.log("naksha_changed");
   return { status: 200, body: { session: publicSession(ready), quota: quotaOf(deps.dailyLimit, used) } };
+}
+
+/** A plan's built-up area; undefined for a plan that fills its plot (made before 2026-12-17). */
+function planArea(naksha: Naksha): number | undefined {
+  try {
+    return builtUpSqft(naksha as unknown as Parameters<typeof builtUpSqft>[0]);
+  } catch {
+    return undefined;
+  }
 }
 
 async function makeKharcha(deps: HouseDeps, userId: string, body: Record<string, unknown>): Promise<HouseReply> {
@@ -259,7 +317,7 @@ async function makeKharcha(deps: HouseDeps, userId: string, body: Record<string,
     deps.log("rates_unavailable", {}, "error");
     return fail(500, "rates_unavailable");
   }
-  const kharcha = costOf(checked.inputs, rates);
+  const kharcha = costOf(checked.inputs, rates, stored?.naksha ? planArea(stored.naksha) : undefined);
   let session: StoredSession;
   if (!stored) {
     session = await deps.store.createSession(userId, { inputs: toForm(checked.inputs), kharcha });
@@ -276,9 +334,10 @@ async function makeKharcha(deps: HouseDeps, userId: string, body: Record<string,
 /**
  * One request of [userId], who is already known to be signed in.
  *   { action: "quota" }                                  how many plans are left today
- *   { action: "naksha", inputs }                         a new plot and its plan (one of the day's plans)
- *   { action: "naksha", session_id }                     the plan of a plot that only had a cost (one of the day's plans)
- *   { action: "regenerate", session_id, changes }        the plan of a plot, changed (one of the day's plans)
+ *   { action: "naksha", inputs, choices? }               a new plot and its plan (one of the day's plans)
+ *   { action: "naksha", session_id, choices? }           the plan of a plot that only had a cost (one of the day's plans)
+ *   { action: "regenerate", session_id, choices }        the plan again with new choices (one of the day's plans)
+ *   { action: "regenerate", session_id, another: true }  the next design of the same choices (one of the day's plans)
  *   { action: "kharcha", session_id } or { ..., inputs } the cost of a plot, or of a new one (free)
  * Replies: 200 { session?, quota, notes_applied? }; errors { error, field?, quota? }.
  */

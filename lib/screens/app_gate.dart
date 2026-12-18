@@ -2,16 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../house/house_home_screen.dart';
+import '../models/app_language.dart';
 import '../models/onboarding.dart';
 import '../providers.dart';
 import '../widgets/brand.dart';
+import 'onboarding/language_screen.dart';
 import 'onboarding/otp_screen.dart';
 import 'onboarding/paywall_screen.dart';
 import 'onboarding/phone_screen.dart';
 
-/// The root of the app: mobile number, code, paywall for those who are asked
-/// to pay, then the house-plan home, which everyone who is signed in gets
-/// (owner's decision, 2026-12-14).
+/// The root of the app: language (a fresh install only), mobile number,
+/// code, paywall for those who are asked to pay, then the house-plan home,
+/// which everyone who is signed in gets (owner's decision, 2026-12-14).
 ///
 /// The stages are swapped here rather than pushed as routes, so the stage and
 /// the screen can never disagree.
@@ -45,9 +47,17 @@ class AppGate extends ConsumerWidget {
       return const HouseHomeScreen();
     }
 
+    // Asked once, before the mobile number. Not a stage: it is the device's,
+    // kept through sign-outs, and a phone signed in by an older version
+    // counts as having chosen (see startingLanguage).
+    final bool languageChosen = ref.watch(
+      languageSettingProvider.select((LanguageSetting s) => s.chosen),
+    );
+
     // The backend's name and colour apply to the sign-in and the paywall.
     return BrandShell(
       child: switch (stage) {
+        OnboardingStage.signIn when !languageChosen => const LanguageScreen(),
         OnboardingStage.signIn => const _SignIn(),
         OnboardingStage.paywall => const PaywallScreen(),
         OnboardingStage.web || OnboardingStage.notes => const HouseHomeScreen(),

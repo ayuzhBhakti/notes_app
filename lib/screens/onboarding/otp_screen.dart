@@ -1,12 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../../providers.dart';
 import '../../services/evos_backend.dart';
+import '../../services/sms_code_service.dart';
 import '../../utils/errors.dart';
 
 /// Second screen of the deep-link flow: the 6-digit code from the SMS.
@@ -27,15 +30,20 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
   final FocusNode _focus = FocusNode();
   Timer? _ticker;
   int _secondsLeft = OtpScreen.resendSeconds;
+  // Kept, not read through ref, because dispose cannot use ref.
+  late final SmsCodeReader _smsReader;
 
   @override
   void initState() {
     super.initState();
     _startCountdown();
+    _smsReader = ref.read(smsCodeReaderProvider);
+    _listenForSms();
   }
 
   @override
   void dispose() {
+    _smsReader.stop();
     _ticker?.cancel();
     _code.dispose();
     _focus.dispose();
@@ -48,6 +56,16 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     _ticker = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
       if (_secondsLeft <= 1) timer.cancel();
       setState(() => _secondsLeft -= 1);
+    });
+  }
+
+  /// Waits for the SMS; a code the user allows is filled in and checked
+  /// at once, as if typed.
+  void _listenForSms() {
+    _smsReader.start((String code) {
+      if (!mounted || ref.read(phoneAuthControllerProvider).busy) return;
+      _code.text = code;
+      _onChanged(code);
     });
   }
 
@@ -81,10 +99,13 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       }
       if (previous != null && next.sends > previous.sends) {
         setState(_startCountdown);
+        // A new SMS is on its way: listen for that one.
+        _listenForSms();
       }
     });
 
     final ThemeData theme = Theme.of(context);
+    final AppLocalizations l = AppLocalizations.of(context);
     final PhoneAuthState auth = ref.watch(phoneAuthControllerProvider);
     final String phone = auth.phone ?? '';
     final String dial = '+${auth.country.dialCode}';
@@ -105,14 +126,14 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            tooltip: 'Change number',
+            tooltip: l.changeNumber,
             icon: const Icon(Icons.arrow_back),
             onPressed: auth.busy ? null : _back,
           ),
         ),
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 22),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
@@ -121,18 +142,32 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          'Enter the code',
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Icon(
+                            Icons.sms_outlined,
+                            color: theme.colorScheme.primary,
+                            size: 28,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 20),
                         Text(
-                          'Sent by SMS to $shown',
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+                          l.otpTitle,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w600,
                           ),
+                        ),
+                        const SizedBox(height: 6),
+                        _SentTo(
+                          text: l.otpSentTo(shown),
+                          change: l.otpChange,
+                          onChange: auth.busy ? null : _back,
                         ),
                         const SizedBox(height: 28),
                         _CodeBoxes(
@@ -147,45 +182,37 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                           Semantics(
                             liveRegion: true,
                             child: Text(
-                              _message(auth.error!),
+                              _message(auth.error!, l),
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: theme.colorScheme.error,
                               ),
                             ),
                           ),
-                        ],
-                        const SizedBox(height: 12),
-                        if (_secondsLeft > 0)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            child: Text(
-                              'Resend code in '
-                              '0:${_secondsLeft.toString().padLeft(2, '0')}',
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
+                        ] else if (defaultTargetPlatform ==
+                            TargetPlatform.android) ...<Widget>[
+                          const SizedBox(height: 16),
+                          Row(
+                            children: <Widget>[
+                              const Icon(
+                                Icons.check_circle_outline,
+                                size: 18,
+                                color: _autoFillGreen,
                               ),
-                            ),
-                          )
-                        else
-                          Semantics(
-                            identifier: 'otp_resend_button',
-                            child: TextButton(
-                              style: TextButton.styleFrom(
-                                padding: EdgeInsets.zero,
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  l.otpAutoFill,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontSize: 13,
+                                    color: _autoFillGreen,
+                                  ),
+                                ),
                               ),
-                              onPressed: auth.busy
-                                  ? null
-                                  : () => ref
-                                      .read(
-                                        phoneAuthControllerProvider.notifier,
-                                      )
-                                      .resend(),
-                              child: const Text('Resend code'),
-                            ),
+                            ],
                           ),
+                        ],
+                        const SizedBox(height: 8),
+                        _resendRow(context, auth, l),
                         if (testMode) ...<Widget>[
                           const SizedBox(height: 8),
                           Row(
@@ -198,8 +225,9 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Test mode: no SMS is sent. The code is '
-                                  '${UnconfiguredEvosBackend.debugCode}.',
+                                  l.otpTestMode(
+                                    UnconfiguredEvosBackend.debugCode,
+                                  ),
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
@@ -217,7 +245,6 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                   identifier: 'otp_verify_button',
                   child: SizedBox(
                     width: double.infinity,
-                    height: 54,
                     child: FilledButton(
                       onPressed: auth.busy ||
                               _code.text.length != OtpScreen.codeLength
@@ -228,7 +255,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                               dimension: 20,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Verify'),
+                          : Text(l.verify),
                     ),
                   ),
                 ),
@@ -240,8 +267,50 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     );
   }
 
-  static String _message(Object error) {
-    final AppFailure failure = describeError(error);
+  /// "Didn't get it? Resend code in 0:24", then a Resend code link.
+  Widget _resendRow(BuildContext context, PhoneAuthState auth, AppLocalizations l) {
+    final ThemeData theme = Theme.of(context);
+    final TextStyle? muted = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 14,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Text('${l.otpNotReceived} ', style: muted),
+        if (_secondsLeft > 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Text(
+              l.otpResendIn('0:${_secondsLeft.toString().padLeft(2, '0')}'),
+              style: muted?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+              ),
+            ),
+          )
+        else
+          Semantics(
+            identifier: 'otp_resend_button',
+            child: TextButton(
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
+              onPressed: auth.busy
+                  ? null
+                  : () => ref.read(phoneAuthControllerProvider.notifier).resend(),
+              child: Text(l.otpResend),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The green of "we fill it in for you": a promise kept, not a warning.
+  static const Color _autoFillGreen = Color(0xFF1E7A3C);
+
+  static String _message(Object error, AppLocalizations l) {
+    final AppFailure failure = describeError(error, l);
     return failure.hint == null
         ? failure.message
         : '${failure.message} ${failure.hint}';
@@ -268,6 +337,18 @@ class _CodeBoxes extends StatelessWidget {
   final bool hasError;
   final ValueChanged<String> onChanged;
 
+  static Border _boxBorder(
+    ColorScheme colors, {
+    required bool error,
+    required bool current,
+    required bool filled,
+  }) {
+    if (error) return Border.all(color: colors.error, width: 2);
+    if (current) return Border.all(color: colors.primary, width: 2);
+    if (filled) return Border.all(color: colors.outline, width: 1.5);
+    return Border.all(color: colors.outlineVariant);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -287,25 +368,24 @@ class _CodeBoxes extends StatelessWidget {
                     Expanded(
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 120),
-                        height: 58,
+                        height: 56,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
+                          color: colors.surfaceContainerLowest,
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            width: 2,
-                            color: hasError && code.isEmpty
-                                ? colors.error
-                                // The box the next digit goes into.
-                                : focusNode.hasFocus && i == code.length
-                                    ? colors.primary
-                                    : Colors.transparent,
+                          border: _boxBorder(
+                            colors,
+                            error: hasError && code.isEmpty,
+                            // The box the next digit goes into.
+                            current: focusNode.hasFocus && i == code.length,
+                            filled: i < code.length,
                           ),
                         ),
                         child: Text(
                           i < code.length ? code[i] : '',
                           style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w600,
                             fontFeatures: const <FontFeature>[
                               FontFeature.tabularFigures(),
                             ],
@@ -322,7 +402,7 @@ class _CodeBoxes extends StatelessWidget {
         Positioned.fill(
           child: Semantics(
             identifier: 'otp_field',
-            label: '6-digit code',
+            label: AppLocalizations.of(context).otpFieldLabel,
             child: Opacity(
               opacity: 0,
               child: TextField(
@@ -343,6 +423,50 @@ class _CodeBoxes extends StatelessWidget {
                 decoration: const InputDecoration(
                   border: InputBorder.none,
                   counterText: '',
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// "Sent by SMS to +91 98765 43210 · Change", the number in ink.
+class _SentTo extends StatelessWidget {
+  const _SentTo({required this.text, required this.change, this.onChange});
+
+  final String text;
+  final String change;
+  final VoidCallback? onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final TextStyle? style = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 14,
+      height: 1.5,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Text(text, style: style),
+        Text('  ·  ', style: style),
+        Semantics(
+          identifier: 'otp_change_number',
+          button: true,
+          child: InkWell(
+            onTap: onChange,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(
+                change,
+                style: style?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),

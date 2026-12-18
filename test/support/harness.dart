@@ -8,11 +8,13 @@ import 'package:evos/house/house_models.dart';
 import 'package:evos/house/house_sample.dart';
 import 'package:evos/main.dart';
 import 'package:evos/models/attribution.dart';
+import 'package:evos/models/my_plan.dart';
 import 'package:evos/providers.dart';
 import 'package:evos/services/analytics.dart';
 import 'package:evos/services/deep_link_service.dart';
 import 'package:evos/services/evos_backend.dart';
 import 'package:evos/services/onboarding_store.dart';
+import 'package:evos/services/sms_code_service.dart';
 import 'package:evos/services/payment_gateway.dart';
 
 // Shared by the widget tests that pump the real NotesApp. Firebase is never
@@ -100,12 +102,28 @@ class FakeBackend implements EvosBackend {
   bool subscribed = false;
   bool newUser = false;
 
+  /// The `my_plan` answer, a failure to throw instead, how long it takes,
+  /// and the install sources it was asked with.
+  MyPlan myPlan = const MyPlan.legacy();
+  Object? myPlanError;
+  Duration myPlanDelay = Duration.zero;
+
+  /// Calls that fail before [myPlan] is answered, as a flaky network would.
+  int myPlanFailures = 0;
+  final List<String?> myPlanSources = <String?>[];
+
   BackendError? sendError;
   BackendError? verifyError;
   BackendError? configError;
   BackendError? subscriptionError;
 
   final List<String> codesSentTo = <String>[];
+
+  /// The server's `login_otp_required` is off: [signInWithNumber] signs in.
+  /// False answers `otp_required` (null), as the live switch does by default.
+  bool numberSignIn = false;
+  BackendError? numberError;
+  final List<String> numberSignInsFor = <String>[];
   int signOuts = 0;
   int subscriptionChecks = 0;
 
@@ -135,6 +153,16 @@ class FakeBackend implements EvosBackend {
     await Future<void>.delayed(_delay);
     if (verifyError != null) throw BackendFailure(verifyError!);
     if (code != rightCode) throw const BackendFailure(BackendError.wrongCode);
+    await _store.saveSession('fake-session');
+    return SignInResult(userId: 'user-1', isNewUser: newUser);
+  }
+
+  @override
+  Future<SignInResult?> signInWithNumber(String phoneE164) async {
+    await Future<void>.delayed(_delay);
+    numberSignInsFor.add(phoneE164);
+    if (numberError != null) throw BackendFailure(numberError!);
+    if (!numberSignIn) return null;
     await _store.saveSession('fake-session');
     return SignInResult(userId: 'user-1', isNewUser: newUser);
   }
@@ -171,7 +199,22 @@ class FakeBackend implements EvosBackend {
   }
 
   @override
-  Future<SubscriptionSession> createSubscription(String? installSource) =>
+  Future<MyPlan> fetchMyPlan(String? installSource) async {
+    myPlanSources.add(installSource);
+    if (myPlanDelay > Duration.zero) await Future<void>.delayed(myPlanDelay);
+    if (myPlanError != null) throw myPlanError!;
+    if (myPlanFailures > 0) {
+      myPlanFailures -= 1;
+      throw const BackendFailure(BackendError.network);
+    }
+    return myPlan;
+  }
+
+  @override
+  Future<SubscriptionSession> createSubscription(
+    String? installSource, {
+    PlanShown? shown,
+  }) =>
       throw UnimplementedError('Payments go through FakeGateway.');
 
   @override
@@ -208,9 +251,11 @@ class FakeBackend implements EvosBackend {
   BackendError? houseListError;
 
   /// What `notes_applied` says for a plan made with wishes written.
-  bool notesApplied = true;
   final List<HouseForm> nakshaForms = <HouseForm>[];
-  final List<String> changesAsked = <String>[];
+  /// The choices each plan was asked with.
+  final List<PlanChoices> nakshaChoices = <PlanChoices>[];
+  /// Each change asked for: new choices, or null for "another design".
+  final List<PlanChoices?> changesAsked = <PlanChoices?>[];
   int kharchaCalls = 0;
 
   void _maybeFailHouse() {
@@ -232,25 +277,27 @@ class FakeBackend implements EvosBackend {
   }
 
   @override
-  Future<HouseResult> makeNaksha({String? sessionId, HouseForm? form}) async {
+  Future<HouseResult> makeNaksha({
+    String? sessionId,
+    HouseForm? form,
+    PlanChoices? choices,
+  }) async {
     await Future<void>.delayed(_delay);
     _maybeFailHouse();
     final HouseResult made =
-        houses.makeNaksha(sessionId: sessionId, form: form);
+        houses.makeNaksha(sessionId: sessionId, form: form, choices: choices);
     nakshaForms.add(made.session.form);
-    return HouseResult(
-      session: made.session,
-      quota: made.quota,
-      notesApplied: made.session.form.notes.isEmpty ? null : notesApplied,
-    );
+    nakshaChoices.add(choices ?? form?.choices ?? const PlanChoices());
+    return made;
   }
 
   @override
-  Future<HouseResult> changeNaksha(String sessionId, String changes) async {
+  Future<HouseResult> changeNaksha(String sessionId, {PlanChoices? choices}) async {
     await Future<void>.delayed(_delay);
     _maybeFailHouse();
-    changesAsked.add(changes);
-    return houses.changeNaksha(sessionId, changes);
+    // Null: "another design".
+    changesAsked.add(choices);
+    return houses.changeNaksha(sessionId, choices: choices);
   }
 
   @override
@@ -260,25 +307,48 @@ class FakeBackend implements EvosBackend {
     kharchaCalls += 1;
     return houses.makeKharcha(sessionId: sessionId, form: form);
   }
+
 }
 
-/// Stands in for Cashfree. [failure] is thrown by `subscribe` when set.
+const UpiApp kPhonePe = UpiApp(packageName: 'com.phonepe.app', name: 'PhonePe');
+
+/// A 1x1 transparent PNG, standing in for the icon Android draws.
+final Uint8List kFakeIconPng = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0B, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x00, 0x02, 0x00,
+  0x00, 0x05, 0x00, 0x01, 0x7A, 0x5E, 0xAB, 0x3F, 0x00, 0x00, 0x00, 0x00,
+  0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
+/// [kPhonePe] with its icon, as a phone whose launcher icon could be drawn.
+final UpiApp kPhonePeWithIcon = UpiApp(
+  packageName: kPhonePe.packageName,
+  name: kPhonePe.name,
+  icon: kFakeIconPng,
+);
+const UpiApp kGooglePay = UpiApp(
+  packageName: 'com.google.android.apps.nbu.paisa.user',
+  name: 'Google Pay',
+);
+
+/// Stands in for Cashfree. [failure] is thrown by `subscribe` when set. One
+/// UPI app by default, with no icon. Pay Now pays at once with the app in the
+/// "Paying with" row; the sheet opens from that row.
 class FakeGateway implements PaymentGateway {
   FakeGateway({
     this.failure,
     this.isSimulated = false,
-    this.apps = const <UpiApp>[
-      UpiApp(packageName: 'com.phonepe.app', name: 'PhonePe'),
-      UpiApp(
-        packageName: 'com.google.android.apps.nbu.paisa.user',
-        name: 'Google Pay',
-      ),
-    ],
+    this.apps = const <UpiApp>[kPhonePe],
   });
 
   Object? failure;
   final List<UpiApp> apps;
   final List<String> paidWith = <String>[];
+
+  /// What each checkout said the paywall showed (null: a legacy display).
+  final List<PlanShown?> shownPlans = <PlanShown?>[];
 
   /// The stages reported through `onStage`, in order, so a test can see the
   /// processing screen was driven.
@@ -300,8 +370,10 @@ class FakeGateway implements PaymentGateway {
   Future<void> subscribe(
     UpiApp app, {
     void Function(CheckoutStage stage)? onStage,
+    PlanShown? shown,
   }) async {
     _left = false;
+    shownPlans.add(shown);
     void emit(CheckoutStage stage) {
       stages.add(stage);
       onStage?.call(stage);
@@ -325,12 +397,37 @@ class FakeGateway implements PaymentGateway {
   }
 }
 
+/// Stands in for Android's SMS consent sheet: [deliver] is the user tapping
+/// Allow on an SMS.
+class FakeSmsReader implements SmsCodeReader {
+  void Function(String code)? _onCode;
+  int starts = 0;
+  int stops = 0;
+
+  bool get listening => _onCode != null;
+
+  @override
+  Future<void> start(void Function(String code) onCode) async {
+    starts += 1;
+    _onCode = onCode;
+  }
+
+  @override
+  Future<void> stop() async {
+    stops += 1;
+    _onCode = null;
+  }
+
+  void deliver(String code) => _onCode?.call(code);
+}
+
 class Harness {
-  Harness(this.recorder, this.backend, this.gateway);
+  Harness(this.recorder, this.backend, this.gateway, this.sms);
 
   final Recorder recorder;
   final FakeBackend backend;
   final FakeGateway gateway;
+  final FakeSmsReader sms;
 }
 
 /// Starts the app the way `main()` does, minus Firebase. [setup] runs before
@@ -346,6 +443,11 @@ Future<Harness> launch(
   List<Override> overrides = const <Override>[],
   // False returns after the first frames, for what shows while loading.
   bool settle = true,
+  // The language already chosen, as for every user before this one. Null
+  // leaves a fresh install, which opens on the language screen. A language
+  // already saved by the test (`app_language_v1` or `house_language_v1`)
+  // wins.
+  String? language = 'en',
 }) async {
   if (coldStartLink != null) {
     tester.platformDispatcher.defaultRouteNameTestValue = coldStartLink;
@@ -356,10 +458,14 @@ Future<Harness> launch(
   addTearDown(deepLinks.dispose);
   final OnboardingStore store = await OnboardingStore.open();
   if (installSource != null) await store.saveInstallSource(installSource);
+  if (language != null && store.appLanguage == null) {
+    await store.saveAppLanguage(language);
+  }
   final Harness harness = Harness(
     Recorder(),
     FakeBackend(store),
     gateway ?? FakeGateway(),
+    FakeSmsReader(),
   );
   setup?.call(harness.backend);
 
@@ -372,6 +478,7 @@ Future<Harness> launch(
         installReferrerProvider.overrideWithValue(installReferrer),
         evosBackendProvider.overrideWithValue(harness.backend),
         paymentGatewayProvider.overrideWithValue(harness.gateway),
+        smsCodeReaderProvider.overrideWithValue(harness.sms),
         authStateProvider.overrideWith((Ref ref) => Stream<User?>.value(null)),
         ...overrides,
       ],
@@ -405,7 +512,11 @@ Future<void> openLinkWhileRunning(WidgetTester tester, String link) async {
 Future<void> sendCode(WidgetTester tester, [String number = phone]) async {
   await tester.enterText(find.byType(TextField), number);
   await tester.pump();
-  await tester.tap(find.text('Send code'));
+  // By identifier, so the helper works in every language. Scrolled to first:
+  // under the sign-in header it can be below a small screen's fold.
+  await tester.ensureVisible(find.bySemanticsIdentifier('send_code_button'));
+  await tester.pump();
+  await tester.tap(find.bySemanticsIdentifier('send_code_button'));
   await tester.pumpAndSettle();
 }
 
@@ -420,7 +531,18 @@ Future<void> signIn(WidgetTester tester) async {
   await enterCode(tester);
 }
 
+/// The paywall's one pay button ("Pay Now ₹3").
+final Finder payNowButton = find.bySemanticsIdentifier('paywall_try_now_button');
+
+/// The "Paying with" row over Pay Now; tapping it opens the UPI app sheet.
+final Finder upiSelector = find.bySemanticsIdentifier('paywall_upi_selector');
+
+Future<void> openUpiSheet(WidgetTester tester) async {
+  await tester.tap(upiSelector);
+  await tester.pumpAndSettle();
+}
+
 Future<void> tapTryNow(WidgetTester tester) async {
-  await tester.tap(find.text('Try Now'));
+  await tester.tap(find.bySemanticsIdentifier('paywall_try_now_button'));
   await tester.pumpAndSettle();
 }

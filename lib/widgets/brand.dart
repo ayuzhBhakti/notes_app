@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../l10n/app_localizations.dart';
 import '../models/remote_config.dart';
 import '../providers.dart';
+import '../theme.dart';
 
 /// Gives the deep-link interface the name and colour the backend sent.
 ///
@@ -17,15 +19,11 @@ class BrandShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final RemoteConfig config = ref.watch(remoteConfigProvider);
-    final ThemeData theme = ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: config.seedColor,
-        // The default variant mutes the seed until a brand colour is hard to
-        // recognise. This one keeps buttons close to the colour that was sent.
-        dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
-        // Light or dark still follows the phone, as the notes app does.
-        brightness: Theme.of(context).brightness,
-      ),
+    // The same theme as the rest of the app, coloured with the backend's
+    // `theme_color`. Light or dark still follows the phone.
+    final ThemeData theme = buildAppTheme(
+      config.seedColor,
+      Theme.of(context).brightness,
     );
 
     // What the recent-apps screen calls the app while this interface is up.
@@ -68,7 +66,7 @@ class BrandLogo extends ConsumerWidget {
     );
 
     return Semantics(
-      label: '${config.appName} logo',
+      label: AppLocalizations.of(context).logoLabel(config.appName),
       image: true,
       excludeSemantics: true,
       child: ClipRRect(

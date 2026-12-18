@@ -3,6 +3,7 @@ package com.spacewire.evos.payments
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.net.Uri
 import com.cashfree.pg.api.CFPaymentGatewayService
 import com.cashfree.pg.core.api.CFSubscriptionSession
@@ -35,21 +36,54 @@ class PaymentsChannel private constructor(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "upiApps" -> result.success(installedUpiApps())
+            "upiApps" -> answerUpiApps(result)
             "startSubscription" -> startSubscription(call, result)
             else -> result.notImplemented()
         }
     }
 
-    private fun installedUpiApps(): List<Map<String, String>> =
-        UPI_APPS.filter { canTakeUpiIntent(it.first) }
-            .map { mapOf("package" to it.first, "name" to it.second) }
+    // Drawing the icons takes a few milliseconds each: off the main thread,
+    // answered back on it.
+    private fun answerUpiApps(result: MethodChannel.Result) {
+        Thread {
+            val apps = try {
+                installedUpiApps()
+            } catch (e: Exception) {
+                null
+            }
+            activity.runOnUiThread {
+                if (apps == null) {
+                    result.error("failed", null, "upi_query_failed")
+                } else {
+                    result.success(apps)
+                }
+            }
+        }.start()
+    }
 
-    private fun canTakeUpiIntent(packageName: String): Boolean {
+    // Each app with its launcher icon as PNG bytes ("icon", null when
+    // Android cannot draw it: the paywall then shows a letter).
+    private fun installedUpiApps(): List<Map<String, Any?>> {
+        val pm = activity.packageManager
+        return UPI_APPS.mapNotNull { (packageName, name) ->
+            upiActivity(packageName)?.let { info ->
+                mapOf(
+                    "package" to packageName,
+                    "name" to name,
+                    "icon" to UpiAppIcons.png(pm, info),
+                )
+            }
+        }
+    }
+
+    private fun canTakeUpiIntent(packageName: String): Boolean = upiActivity(packageName) != null
+
+    /** The activity of [packageName] that takes a UPI intent, or null. */
+    private fun upiActivity(packageName: String): ResolveInfo? {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(UPI_PROBE_URI)).setPackage(packageName)
         return activity.packageManager
             .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            .isNotEmpty()
+            .firstOrNull()
     }
 
     private fun startSubscription(call: MethodCall, result: MethodChannel.Result) {

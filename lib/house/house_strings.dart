@@ -1,25 +1,9 @@
+import '../l10n/app_localizations.dart';
 import 'house_models.dart';
 
-/// The languages of the house screens. Hindi first: it is the language the
-/// people this is made for read. The sign-in and paywall screens are worded
-/// by the backend and are not covered by this.
-enum HouseLanguage {
-  hindi('hi', 'हिंदी'),
-  english('en', 'English');
-
-  const HouseLanguage(this.code, this.ownName);
-
-  /// What is saved on the device and sent to analytics.
-  final String code;
-
-  /// The language's name in itself, for the chooser.
-  final String ownName;
-
-  static HouseLanguage fromCode(String? code) => HouseLanguage.values
-      .firstWhere((HouseLanguage l) => l.code == code, orElse: () => hindi);
-}
-
-/// Every word on the house screens, in one language.
+/// Every word on the house screens, in the app's language. The words live
+/// in lib/l10n (all eight languages); this gathers them in the shapes the
+/// screens use (lists, maps by the server's keys, templates).
 class HouseStrings {
   const HouseStrings._({
     required this.tabHome,
@@ -27,7 +11,6 @@ class HouseStrings {
     required this.homeTitle,
     required this.homeSubtitle,
     required this.settings,
-    required this.plansLeft,
     required this.noPlansLeft,
     required this.fieldPincode,
     required this.fieldWidth,
@@ -40,8 +23,6 @@ class HouseStrings {
     required this.qualities,
     required this.fieldScope,
     required this.scopes,
-    required this.fieldNotes,
-    required this.notesHint,
     required this.makeNaksha,
     required this.getKharcha,
     required this.pincodeError,
@@ -53,14 +34,35 @@ class HouseStrings {
     required this.makingNote,
     required this.naksha,
     required this.kharcha,
+    required this.model3dTab,
+    required this.model3dInside,
+    required this.model3dOutside,
+    required this.model3dAllFloors,
+    required this.model3dHint,
+    required this.model3dLabel,
+    required this.packButton,
+    required this.packMaking,
+    required this.packFailed,
+    required this.packTitle,
+    required this.packSubtitle,
+    required this.packPincode,
+    required this.packPlotSize,
+    required this.packDate,
+    required this.packFront,
+    required this.packMoreSides,
+    required this.packBackLeft,
+    required this.packRight,
+    required this.packInside,
+    required this.packRooms,
+    required this.packRoom,
+    required this.packSize,
+    required this.packArea,
+    required this.packNoCost,
+    required this.packPage,
     required this.floorNames,
     required this.floorAbove,
     required this.road,
     required this.change,
-    required this.changeTitle,
-    required this.changeSubtitle,
-    required this.changeHint,
-    required this.changeConfirm,
     required this.cancel,
     required this.usesOnePlan,
     required this.getKharchaForThis,
@@ -73,7 +75,6 @@ class HouseStrings {
     required this.noKharchaYet,
     required this.nakshaInProgress,
     required this.nakshaFailed,
-    required this.notesNotUsed,
     required this.conceptNote,
     required this.estimate,
     required this.estimateRange,
@@ -105,6 +106,7 @@ class HouseStrings {
     required this.errorSignedOut,
     required this.errorSubscriptionRequired,
     required this.language,
+    required this.l,
   });
 
   final String tabHome;
@@ -113,8 +115,6 @@ class HouseStrings {
   final String homeSubtitle;
   final String settings;
 
-  /// `{n}` is how many.
-  final String plansLeft;
   final String noPlansLeft;
   final String fieldPincode;
   final String fieldWidth;
@@ -127,8 +127,6 @@ class HouseStrings {
   final Map<HouseQuality, String> qualities;
   final String fieldScope;
   final Map<HouseScope, String> scopes;
-  final String fieldNotes;
-  final String notesHint;
   final String makeNaksha;
   final String getKharcha;
   final String pincodeError;
@@ -141,6 +139,38 @@ class HouseStrings {
   final String naksha;
   final String kharcha;
 
+  /// The 3D tab, its two views, its "every floor" choice, the line on how
+  /// to turn it, and what a screen reader says for the drawing.
+  final String model3dTab;
+  final String model3dInside;
+  final String model3dOutside;
+  final String model3dAllFloors;
+  final String model3dHint;
+  final String model3dLabel;
+
+  // The house pack: one PDF of the plot, made on the phone (house_pack.dart).
+  final String packButton;
+  final String packMaking;
+  final String packFailed;
+  final String packTitle;
+  final String packSubtitle;
+  final String packPincode;
+  final String packPlotSize;
+  final String packDate;
+  final String packFront;
+  final String packMoreSides;
+  final String packBackLeft;
+  final String packRight;
+  final String packInside;
+  final String packRooms;
+  final String packRoom;
+  final String packSize;
+  final String packArea;
+  final String packNoCost;
+
+  /// Keeps `{n}` (this page) and `{total}` (the page count).
+  final String packPage;
+
   /// The ground floor and the floors above it, by level.
   final List<String> floorNames;
 
@@ -148,10 +178,6 @@ class HouseStrings {
   final String floorAbove;
   final String road;
   final String change;
-  final String changeTitle;
-  final String changeSubtitle;
-  final String changeHint;
-  final String changeConfirm;
   final String cancel;
   final String usesOnePlan;
   final String getKharchaForThis;
@@ -166,7 +192,6 @@ class HouseStrings {
   final String noKharchaYet;
   final String nakshaInProgress;
   final String nakshaFailed;
-  final String notesNotUsed;
 
   /// Under every plan: what it is, and what it is not.
   final String conceptNote;
@@ -205,10 +230,179 @@ class HouseStrings {
   final String errorSubscriptionRequired;
   final String language;
 
-  static HouseStrings of(HouseLanguage language) => switch (language) {
-        HouseLanguage.hindi => _hindi,
-        HouseLanguage.english => _english,
-      };
+  /// Every word of the app in this language, for the plan's choices and
+  /// notes (added 2026-12-17), which need no shape of their own.
+  final AppLocalizations l;
+
+  /// The house screens' words in the app's language, from lib/l10n. The
+  /// templates keep `{n}`, `{app}`, `{low}` and `{high}` as they are: the
+  /// screens fill them in.
+  factory HouseStrings.of(AppLocalizations l) => HouseStrings._(
+        tabHome: l.houseTabHome,
+        tabHistory: l.houseTabHistory,
+        homeTitle: l.houseHomeTitle,
+        homeSubtitle: l.houseHomeSubtitle,
+        settings: l.houseSettings,
+        noPlansLeft: l.houseNoPlansLeft,
+        fieldPincode: l.houseFieldPincode,
+        fieldWidth: l.houseFieldWidth,
+        fieldWidthHint: l.houseFieldWidthHint,
+        fieldLength: l.houseFieldLength,
+        fieldLengthHint: l.houseFieldLengthHint,
+        feet: l.houseFeet,
+        fieldFloors: l.houseFieldFloors,
+        fieldQuality: l.houseFieldQuality,
+        qualities: <HouseQuality, String>{
+          HouseQuality.basic: l.houseQualityBasic,
+          HouseQuality.standard: l.houseQualityStandard,
+          HouseQuality.premium: l.houseQualityPremium,
+        },
+        fieldScope: l.houseFieldScope,
+        scopes: <HouseScope, String>{
+          HouseScope.full: l.houseScopeFull,
+          HouseScope.structure: l.houseScopeStructure,
+          HouseScope.finishing: l.houseScopeFinishing,
+        },
+        makeNaksha: l.houseMakeNaksha,
+        getKharcha: l.houseGetKharcha,
+        pincodeError: l.housePincodeError,
+        sideError: l.houseSideError,
+        makingNakshaTitle: l.houseMakingNakshaTitle,
+        makingNakshaSteps: <String>[
+          l.houseMakingNakshaStep1,
+          l.houseMakingNakshaStep2,
+          l.houseMakingNakshaStep3,
+          l.houseMakingNakshaStep4,
+        ],
+        makingKharchaTitle: l.houseMakingKharchaTitle,
+        makingKharchaSteps: <String>[
+          l.houseMakingKharchaStep1,
+          l.houseMakingKharchaStep2,
+          l.houseMakingKharchaStep3,
+        ],
+        makingNote: l.houseMakingNote,
+        naksha: l.houseNaksha,
+        kharcha: l.houseKharcha,
+        model3dTab: l.house3dTab,
+        model3dInside: l.house3dInside,
+        model3dOutside: l.house3dOutside,
+        model3dAllFloors: l.house3dAllFloors,
+        model3dHint: l.house3dHint,
+        model3dLabel: l.house3dLabel,
+        packButton: l.housePackButton,
+        packMaking: l.housePackMaking,
+        packFailed: l.housePackFailed,
+        packTitle: l.housePackTitle,
+        packSubtitle: l.housePackSubtitle,
+        packPincode: l.housePackPincode,
+        packPlotSize: l.housePackPlotSize,
+        packDate: l.housePackDate,
+        packFront: l.housePackFront,
+        packMoreSides: l.housePackMoreSides,
+        packBackLeft: l.housePackBackLeft,
+        packRight: l.housePackRight,
+        packInside: l.housePackInside,
+        packRooms: l.housePackRooms,
+        packRoom: l.housePackRoom,
+        packSize: l.housePackSize,
+        packArea: l.housePackArea,
+        packNoCost: l.housePackNoCost,
+        packPage: l.housePackPage('{n}', '{total}'),
+        floorNames: <String>[
+          l.houseFloor0,
+          l.houseFloor1,
+          l.houseFloor2,
+          l.houseFloor3,
+        ],
+        floorAbove: l.houseFloorAbove('{n}'),
+        road: l.houseRoad,
+        change: l.houseChange,
+        cancel: l.cancel,
+        usesOnePlan: l.houseUsesOnePlan,
+        getKharchaForThis: l.houseGetKharchaForThis,
+        makeNakshaForThis: l.houseMakeNakshaForThis,
+        viewNaksha: l.houseViewNaksha,
+        viewKharcha: l.houseViewKharcha,
+        share: l.houseShare,
+        shareCaption: l.houseShareCaption('{app}'),
+        noNakshaYet: l.houseNoNakshaYet,
+        noKharchaYet: l.houseNoKharchaYet,
+        nakshaInProgress: l.houseNakshaInProgress,
+        nakshaFailed: l.houseNakshaFailed,
+        conceptNote: l.houseConceptNote,
+        estimate: l.houseEstimate,
+        estimateRange: l.houseEstimateRange('{low}', '{high}'),
+        estimateNote: l.houseEstimateNote,
+        statArea: l.houseStatArea,
+        statRate: l.houseStatRate,
+        statFloors: l.houseStatFloors,
+        breakdown: l.houseBreakdown,
+        sqft: l.houseSqft,
+        perSqft: l.housePerSqft,
+        lakh: l.houseLakh,
+        crore: l.houseCrore,
+        thousand: l.houseThousand,
+        costHeads: <String, String>{
+          'cement': l.houseCostCement,
+          'steel': l.houseCostSteel,
+          'sand': l.houseCostSand,
+          'bricks': l.houseCostBricks,
+          'labour': l.houseCostLabour,
+          'flooring': l.houseCostFlooring,
+          'doors_windows': l.houseCostDoorsWindows,
+          'electrical': l.houseCostElectrical,
+          'plumbing': l.houseCostPlumbing,
+          'paint': l.houseCostPaint,
+        },
+        // The server's room kinds (`PlanRoom.type`), named in the app's
+        // language. A kind added on the server later still draws, as its
+        // own word (see [roomName]).
+        rooms: <String, String>{
+          'living': l.houseRoomLiving,
+          'dining': l.houseRoomDining,
+          'kitchen': l.houseRoomKitchen,
+          'bedroom': l.houseRoomBedroom,
+          'master_bedroom': l.houseRoomMasterBedroom,
+          'toilet': l.houseRoomToilet,
+          'pooja': l.houseRoomPooja,
+          'parking': l.houseRoomParking,
+          'store': l.houseRoomStore,
+          'utility': l.houseRoomUtility,
+          'balcony': l.houseRoomBalcony,
+          'study': l.houseRoomStudy,
+          'lounge': l.houseRoomLounge,
+          'shop': l.houseRoomShop,
+          'stairs': l.houseRoomStairs,
+          'other': l.houseRoomOther,
+          // From the no-AI planner (house_plan_v2.ts), 2026-12-17.
+          'passage': l.houseRoomPassage,
+          'porch': l.houseRoomPorch,
+          'dress': l.houseRoomDress,
+          'open_space': l.houseRoomOpenSpace,
+          'garden': l.houseRoomGarden,
+          'terrace': l.houseRoomTerrace,
+        },
+        historyTitle: l.houseHistoryTitle,
+        historySubtitle: l.houseHistorySubtitle,
+        historyEmptyTitle: l.houseHistoryEmptyTitle,
+        historyEmptyBody: l.houseHistoryEmptyBody,
+        historyError: l.houseHistoryError,
+        retry: l.retry,
+        today: l.houseToday,
+        errorDailyLimit: l.houseErrorDailyLimit,
+        errorChangesUnavailable: l.houseErrorChangesUnavailable,
+        errorChangesFailed: l.houseErrorChangesFailed,
+        errorChangesNotApplied: l.houseErrorChangesNotApplied,
+        errorFailed: l.houseErrorFailed,
+        errorNetwork: l.houseErrorNetwork,
+        errorSignedOut: l.houseErrorSignedOut,
+        errorSubscriptionRequired: l.houseErrorSubscriptionRequired,
+        language: l.language,
+        l: l,
+      );
+
+  /// "3 plans left today", with one plan read as one in every language.
+  String plansLeft(int n) => l.housePlansLeft(n);
 
   /// The name of a floor, by level.
   String floorName(int level) => level < floorNames.length
@@ -219,6 +413,65 @@ class HouseStrings {
   /// a kind this version does not know, the server's word made readable.
   String roomName(PlanRoom room) =>
       room.name ?? rooms[room.type] ?? room.type.replaceAll('_', ' ');
+
+  /// A plan note (`PlanNote.code` from the server) in this language; null
+  /// for a code this version does not know, which is then not shown.
+  String? noteText(PlanNote note) {
+    final String subject = note.subject ?? '';
+    return switch (note.code) {
+      'bedrooms_short' => l.houseNoteBedroomsShort,
+      'room_dropped' => l.houseNoteRoomDropped(
+          subject == 'pooja' ? l.housePoojaRoom : rooms[subject] ?? subject.replaceAll('_', ' '),
+        ),
+      'parking_reduced' => l.houseNoteParkingReduced,
+      'vastu_not_met' => l.houseNoteVastu(vastuRule(subject)),
+      'no_passage' => l.houseNoteNoPassage,
+      'upper_floor_unplanned' => l.houseNoteUpperUnplanned,
+      _ => null,
+    };
+  }
+
+  /// A Vastu rule (`VastuRule` in `house_v2_checks.ts`) in this language.
+  String vastuRule(String rule) => switch (rule) {
+        'kitchen_se' => l.houseVastuKitchenSe,
+        'master_sw' => l.houseVastuMasterSw,
+        'pooja_ne' => l.houseVastuPoojaNe,
+        'no_toilet_ne' => l.houseVastuNoToiletNe,
+        'stairs_sw' => l.houseVastuStairsSw,
+        _ => rule.replaceAll('_', ' '),
+      };
+
+  /// The label of a toilets choice.
+  String toiletChoice(String value) => switch (value) {
+        'common' => l.houseToiletCommon,
+        'one_attached' => l.houseToiletOneAttached,
+        _ => l.houseToiletAllAttached,
+      };
+
+  /// The label of a parking choice.
+  String parkingChoice(String value) => switch (value) {
+        'none' => l.houseParkingNone,
+        'bike' => l.houseParkingBike,
+        'car1' => l.houseParkingCar1,
+        _ => l.houseParkingCar2,
+      };
+
+  /// The name of a facing (N, E, S, W).
+  String facingName(String value) => switch (value) {
+        'N' => l.houseFacingN,
+        'E' => l.houseFacingE,
+        'S' => l.houseFacingS,
+        _ => l.houseFacingW,
+      };
+
+  /// The label of a yes/no choice.
+  String flagName(String flag) => switch (flag) {
+        'pooja' => l.housePoojaRoom,
+        'balcony' => l.houseRoomBalcony,
+        'study' => l.houseRoomStudy,
+        'shop' => l.houseRoomShop,
+        _ => l.houseChoiceVastu,
+      };
 
   String costHead(String key) => costHeads[key] ?? key.replaceAll('_', ' ');
 
@@ -236,277 +489,19 @@ class HouseStrings {
     if (rupees >= 1000) return '₹${trimmed(rupees / 1000)} $thousand';
     return '₹$rupees';
   }
+}
 
-  static const HouseStrings _hindi = HouseStrings._(
-    tabHome: 'होम',
-    tabHistory: 'हिस्ट्री',
-    homeTitle: 'घर का नक्शा',
-    homeSubtitle: 'प्लॉट की जानकारी भरें, नक्शा और खर्चा पाएं',
-    settings: 'सेटिंग्स',
-    plansLeft: 'आज {n} नक्शे बाकी',
-    noPlansLeft: 'आज की सीमा पूरी',
-    fieldPincode: 'निर्माण की जगह (पिनकोड)',
-    fieldWidth: 'आगे की चौड़ाई',
-    fieldWidthHint: 'सड़क की तरफ़',
-    fieldLength: 'प्लॉट की गहराई',
-    fieldLengthHint: 'सड़क से पीछे तक',
-    feet: 'ft',
-    fieldFloors: 'कितनी मंज़िल',
-    fieldQuality: 'निर्माण की क्वालिटी',
-    qualities: <HouseQuality, String>{
-      HouseQuality.basic: 'बेसिक',
-      HouseQuality.standard: 'स्टैंडर्ड',
-      HouseQuality.premium: 'प्रीमियम',
-    },
-    fieldScope: 'क्या बनवाना है',
-    scopes: <HouseScope, String>{
-      HouseScope.full: 'पूरा घर',
-      HouseScope.structure: 'सिर्फ़ ढांचा',
-      HouseScope.finishing: 'सिर्फ़ फ़िनिशिंग',
-    },
-    fieldNotes: 'और कुछ बताना चाहें (ज़रूरी नहीं)',
-    notesHint: 'जैसे: 3 बेडरूम चाहिए, आगे पार्किंग, पूजा घर…',
-    makeNaksha: 'घर का नक्शा बनाएं',
-    getKharcha: 'बनाने का खर्चा जानें',
-    pincodeError: '6 अंकों का सही पिनकोड लिखें',
-    sideError: '10 से 200 के बीच पूरा नंबर लिखें',
-    makingNakshaTitle: 'आपके घर का नक्शा बन रहा है…',
-    makingNakshaSteps: <String>[
-      'प्लॉट का नाप देखा जा रहा है',
-      'कमरे चुने जा रहे हैं',
-      'कमरे प्लॉट में बिठाए जा रहे हैं',
-      'दरवाज़े लगाए जा रहे हैं',
-    ],
-    makingKharchaTitle: 'खर्चा निकाला जा रहा है…',
-    makingKharchaSteps: <String>[
-      'कुल एरिया निकाला जा रहा है',
-      'रेट लगाया जा रहा है',
-      'हिसाब बांटा जा रहा है',
-    ],
-    makingNote: 'इसमें करीब एक मिनट लग सकता है। स्क्रीन खुली रखें।',
-    naksha: 'नक्शा',
-    kharcha: 'खर्चा',
-    floorNames: <String>['ग्राउंड फ़्लोर', 'पहली मंज़िल', 'दूसरी मंज़िल', 'तीसरी मंज़िल'],
-    floorAbove: 'मंज़िल {n}',
-    road: 'सड़क',
-    change: 'दूसरा डिज़ाइन',
-    changeTitle: 'क्या बदलना है?',
-    changeSubtitle: 'बताएं क्या बदलना है। इसी प्लॉट का नया नक्शा बनेगा।',
-    changeHint: 'जैसे: "किचन बड़ा करें" या "दरवाज़े के पास पूजा घर बनाएं"',
-    changeConfirm: 'बनाएं',
-    cancel: 'रहने दें',
-    usesOnePlan: 'आज का 1 नक्शा लगेगा',
-    getKharchaForThis: 'इसे बनाने का खर्चा जानें',
-    makeNakshaForThis: 'इसका नक्शा बनाएं',
-    viewNaksha: 'नक्शा देखें',
-    viewKharcha: 'खर्चा देखें',
-    share: 'भेजें',
-    shareCaption: '{app} से बनाया गया',
-    noNakshaYet: 'इस प्लॉट का नक्शा अभी नहीं बना',
-    noKharchaYet: 'इस प्लॉट का खर्चा अभी नहीं निकला',
-    nakshaInProgress: 'बन रहा है…',
-    nakshaFailed: 'नक्शा अभी नहीं बन पाया। दोबारा कोशिश करें।',
-    notesNotUsed:
-        'आपकी लिखी बातें अभी इस नक्शे में नहीं जुड़ पाईं। यह नक्शा प्लॉट के नाप के हिसाब से बना है।',
-    conceptNote:
-        'यह एक शुरुआती नक्शा है, आइडिया के लिए। बनवाने से पहले इंजीनियर या आर्किटेक्ट से ज़रूर पास कराएं।',
-    estimate: 'अंदाज़न खर्चा',
-    estimateRange: '{low} से {high} के बीच',
-    estimateNote:
-        'यह सिर्फ़ अंदाज़ा है, कोटेशन नहीं। असली खर्चा जगह, सामान के भाव और ठेकेदार के हिसाब से बदलेगा।',
-    statArea: 'कुल एरिया',
-    statRate: 'रेट',
-    statFloors: 'मंज़िलें',
-    breakdown: 'खर्चा कहां-कहां',
-    sqft: 'वर्ग फ़ुट',
-    perSqft: 'प्रति वर्ग फ़ुट',
-    lakh: 'लाख',
-    crore: 'करोड़',
-    thousand: 'हज़ार',
-    costHeads: <String, String>{
-      'cement': 'सीमेंट',
-      'steel': 'सरिया (स्टील)',
-      'sand': 'रेत और गिट्टी',
-      'bricks': 'ईंट / ब्लॉक',
-      'labour': 'मज़दूरी',
-      'flooring': 'फ़र्श और टाइल्स',
-      'doors_windows': 'दरवाज़े और खिड़कियां',
-      'electrical': 'बिजली का काम',
-      'plumbing': 'प्लंबिंग और सैनिटरी',
-      'paint': 'पुट्टी और पेंट',
-    },
-    rooms: <String, String>{
-      'living': 'बैठक',
-      'dining': 'भोजन कक्ष',
-      'kitchen': 'रसोई',
-      'bedroom': 'बेडरूम',
-      'master_bedroom': 'मास्टर बेडरूम',
-      'toilet': 'शौचालय',
-      'pooja': 'पूजा',
-      'parking': 'पार्किंग',
-      'store': 'स्टोर',
-      'utility': 'धुलाई',
-      'balcony': 'बालकनी',
-      'study': 'स्टडी',
-      'lounge': 'लाउंज',
-      'shop': 'दुकान',
-      'stairs': 'सीढ़ी',
-      'other': 'कमरा',
-    },
-    historyTitle: 'हिस्ट्री',
-    historySubtitle: 'आपके बनाए नक्शे और खर्चे',
-    historyEmptyTitle: 'अभी यहां कुछ नहीं है',
-    historyEmptyBody: 'आप जो नक्शे और खर्चे बनाएंगे, वे यहां रहेंगे।',
-    historyError: 'हिस्ट्री अभी नहीं खुल पाई',
-    retry: 'दोबारा कोशिश करें',
-    today: 'आज',
-    errorDailyLimit: 'आज की सीमा पूरी हो गई। कल फिर बनाएं।',
-    errorChangesUnavailable: 'डिज़ाइन बदलना अभी उपलब्ध नहीं है।',
-    errorChangesFailed:
-        'अभी बदलाव नहीं हो पाया। आपका नक्शा वापस कर दिया गया है, थोड़ी देर में फिर कोशिश करें।',
-    errorChangesNotApplied:
-        'यह बदलाव नक्शे में नहीं हो पाया। कमरों के बारे में साफ़ लिखकर दोबारा बताएं।',
-    errorFailed: 'अभी नहीं बन पाया। दोबारा कोशिश करें।',
-    errorNetwork: 'इंटरनेट नहीं मिल रहा। कनेक्शन देखकर दोबारा कोशिश करें।',
-    errorSignedOut: 'आप लॉग आउट हो गए हैं। दोबारा लॉग इन करें।',
-    errorSubscriptionRequired: 'नक्शा और खर्चा बनाने के लिए सब्सक्रिप्शन चाहिए।',
-    language: 'भाषा',
-  );
-
-  static const HouseStrings _english = HouseStrings._(
-    tabHome: 'Home',
-    tabHistory: 'History',
-    homeTitle: 'House plan',
-    homeSubtitle: 'Fill in your plot to get a plan and what it will cost',
-    settings: 'Settings',
-    plansLeft: '{n} plans left today',
-    noPlansLeft: "Today's limit reached",
-    fieldPincode: 'Where you are building (pincode)',
-    fieldWidth: 'Width at the front',
-    fieldWidthHint: 'Along the road',
-    fieldLength: 'Depth of the plot',
-    fieldLengthHint: 'From the road to the back',
-    feet: 'ft',
-    fieldFloors: 'How many floors',
-    fieldQuality: 'Build quality',
-    qualities: <HouseQuality, String>{
-      HouseQuality.basic: 'Basic',
-      HouseQuality.standard: 'Standard',
-      HouseQuality.premium: 'Premium',
-    },
-    fieldScope: 'What you are building',
-    scopes: <HouseScope, String>{
-      HouseScope.full: 'Whole house',
-      HouseScope.structure: 'Structure only',
-      HouseScope.finishing: 'Finishing only',
-    },
-    fieldNotes: 'Anything else you want (optional)',
-    notesHint: 'For example: 3 bedrooms, parking in front, a pooja room…',
-    makeNaksha: 'Make the house plan',
-    getKharcha: 'Get the building cost',
-    pincodeError: 'Enter a valid 6-digit pincode',
-    sideError: 'Enter a whole number from 10 to 200',
-    makingNakshaTitle: 'Your house plan is being made…',
-    makingNakshaSteps: <String>[
-      'Reading the size of the plot',
-      'Choosing the rooms',
-      'Fitting the rooms to the plot',
-      'Placing the doors',
-    ],
-    makingKharchaTitle: 'Working out the cost…',
-    makingKharchaSteps: <String>[
-      'Working out the built-up area',
-      'Applying the rate',
-      'Splitting the cost into heads',
-    ],
-    makingNote: 'This can take about a minute. Please keep the screen open.',
-    naksha: 'Plan',
-    kharcha: 'Cost',
-    floorNames: <String>['Ground floor', 'First floor', 'Second floor', 'Third floor'],
-    floorAbove: 'Floor {n}',
-    road: 'ROAD',
-    change: 'Another design',
-    changeTitle: 'What should change?',
-    changeSubtitle: 'Say what to change. A new plan is made for the same plot.',
-    changeHint:
-        'For example: "Make the kitchen bigger" or "Add a pooja room near the entrance"',
-    changeConfirm: 'Make it',
-    cancel: 'Cancel',
-    usesOnePlan: "Uses 1 of today's plans",
-    getKharchaForThis: 'Get the cost of building this',
-    makeNakshaForThis: 'Make the plan for this',
-    viewNaksha: 'View plan',
-    viewKharcha: 'View cost',
-    share: 'Share',
-    shareCaption: 'Made with {app}',
-    noNakshaYet: 'The plan for this plot has not been made yet',
-    noKharchaYet: 'The cost for this plot has not been worked out yet',
-    nakshaInProgress: 'In progress…',
-    nakshaFailed: 'The plan could not be made. Please try again.',
-    notesNotUsed:
-        'What you wrote could not be added to this plan yet. It was made from the size of the plot.',
-    conceptNote:
-        'This is a first sketch, to get ideas from. Have an engineer or architect check it before you build.',
-    estimate: 'Estimated cost',
-    estimateRange: 'Between {low} and {high}',
-    estimateNote:
-        'This is an estimate, not a quotation. The real cost depends on the place, material prices and your contractor.',
-    statArea: 'Built-up area',
-    statRate: 'Rate',
-    statFloors: 'Floors',
-    breakdown: 'Where the money goes',
-    sqft: 'sq ft',
-    perSqft: 'per sq ft',
-    lakh: 'lakh',
-    crore: 'crore',
-    thousand: 'thousand',
-    costHeads: <String, String>{
-      'cement': 'Cement',
-      'steel': 'Steel',
-      'sand': 'Sand and aggregate',
-      'bricks': 'Bricks / blocks',
-      'labour': 'Labour',
-      'flooring': 'Flooring and tiles',
-      'doors_windows': 'Doors and windows',
-      'electrical': 'Electrical',
-      'plumbing': 'Plumbing and sanitary',
-      'paint': 'Putty and paint',
-    },
-    rooms: <String, String>{
-      'living': 'Living',
-      'dining': 'Dining',
-      'kitchen': 'Kitchen',
-      'bedroom': 'Bedroom',
-      'master_bedroom': 'Master bedroom',
-      'toilet': 'Toilet',
-      'pooja': 'Pooja',
-      'parking': 'Parking',
-      'store': 'Store',
-      'utility': 'Utility',
-      'balcony': 'Balcony',
-      'study': 'Study',
-      'lounge': 'Lounge',
-      'shop': 'Shop',
-      'stairs': 'Stairs',
-      'other': 'Room',
-    },
-    historyTitle: 'History',
-    historySubtitle: 'Your saved plans and costs',
-    historyEmptyTitle: 'Nothing here yet',
-    historyEmptyBody: 'Plans and costs you make will be saved here.',
-    historyError: 'Your history could not be opened',
-    retry: 'Try again',
-    today: 'Today',
-    errorDailyLimit: "You have reached today's limit. Come back tomorrow.",
-    errorChangesUnavailable: 'Changing a design is not available right now.',
-    errorChangesFailed:
-        'The change could not be made just now. Your plan was given back; try again in a little while.',
-    errorChangesNotApplied:
-        'That change could not be made to the plan. Say plainly which rooms to change and try again.',
-    errorFailed: 'It could not be made right now. Please try again.',
-    errorNetwork: 'No internet. Check your connection and try again.',
-    errorSignedOut: 'You have been signed out. Sign in again.',
-    errorSubscriptionRequired: 'You need a subscription to make plans and costs.',
-    language: 'Language',
-  );
+/// 1200 as 1,200 and 120000 as 1,20,000, the way amounts are written in
+/// India.
+String groupedIndian(int value) {
+  final String digits = value.toString();
+  if (digits.length <= 3) return digits;
+  final String lastThree = digits.substring(digits.length - 3);
+  final String rest = digits.substring(0, digits.length - 3);
+  final StringBuffer out = StringBuffer();
+  for (int i = 0; i < rest.length; i++) {
+    if (i > 0 && (rest.length - i).isEven) out.write(',');
+    out.write(rest[i]);
+  }
+  return '$out,$lastThree';
 }

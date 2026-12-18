@@ -1,0 +1,121 @@
+// The plan a user is offered: which mandate scheme, which period, which prices. One rule, used by
+// create-cashfree-subscription to decide what to open. Its SQL twin is public.my_plan (migration
+// 20261216120000_on_demand_weekly.sql), which the app calls to know what to show: keep the two in
+// step, rule for rule (supabase/tests/my_plan.sql runs the same cases against the SQL).
+//
+// - legacy: today's PERIODIC monthly mandate at cashfree_recurring_amount. Every account created
+//   before app_config.new_plan_users_since (blank: every account), for good (owner's D-3).
+// - on_demand: an ON_DEMAND mandate on-demand-debits drives. Accounts created at or after the
+//   cut-off, and phones in on_demand_test_phones whatever their age. The period is the install
+//   source's webview_sources.plan_period, else app_config.plan_period; the price is monthly_amount
+//   or weekly_amount. A week with no usable weekly_amount is offered as a month: never an unpriced
+//   week.
+//
+// Pure: the caller reads the rows (with the source's pricing already overlaid, as
+// applySourcePricing does) and passes a reader.
+
+import { isOnDemandPhone, parseTestPhones } from "./on_demand.ts";
+
+export type Period = "month" | "week";
+export type Scheme = "legacy" | "on_demand";
+
+/** What my_plan returns, and what checkout opens. Field names are the RPC's JSON keys. */
+export interface UserPlan {
+  scheme: Scheme;
+  period: Period;
+  trial_amount: number;
+  recurring_amount: number;
+}
+
+export type ConfigReader = (key: string) => string;
+
+export const DEFAULT_TRIAL_AMOUNT = 3;
+export const DEFAULT_RECURRING_AMOUNT = 299;
+/** Amounts in money rows: digits, an optional decimal part, above zero. The SQL uses the same. */
+const AMOUNT_PATTERN = /^[0-9]+(\.[0-9]+)?$/;
+/** The cut-off: an ISO date, optional time, optional zone (none = UTC). The SQL uses the same. */
+const CUTOFF_PATTERN = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/;
+/** How close a shown amount must be to the server's (float noise from JSON). */
+const AMOUNT_TOLERANCE = 0.005;
+
+export function parseAmount(value: string | null | undefined): number | null {
+  const trimmed = (value ?? "").trim();
+  if (!AMOUNT_PATTERN.test(trimmed)) return null;
+  // Rounded to paise, as numeric(10,2) stores it, so a mandate's cap is the amount it keeps.
+  const amount = Math.round(Number(trimmed) * 100) / 100;
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
+export function asPeriod(value: unknown): Period | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "month" || normalized === "week" ? normalized : null;
+}
+
+/** new_plan_users_since as epoch ms, or null when blank or unreadable (nobody is new). */
+export function parseCutoff(value: string | null | undefined): number | null {
+  const trimmed = (value ?? "").trim();
+  if (!CUTOFF_PATTERN.test(trimmed)) return null;
+  let iso = trimmed.replace(" ", "T");
+  if (iso.length === 10) iso += "T00:00:00";
+  const zone = /(Z|[+-]\d{2}(:?\d{2})?)$/.exec(iso.slice(10))?.[0];
+  if (!zone) {
+    iso += "Z";
+  } else if (/^[+-]\d{2}$/.test(zone)) {
+    iso += ":00";
+  } else if (/^[+-]\d{4}$/.test(zone)) {
+    iso = `${iso.slice(0, -2)}:${iso.slice(-2)}`;
+  }
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? at : null;
+}
+
+export interface PlanInput {
+  /** app_config rows, with the install source's pricing columns overlaid. */
+  config: ConfigReader;
+  /** The active webview_sources row's plan_period for the install source, if any. */
+  sourcePeriod: string | null | undefined;
+  /** profiles.created_at, else the account's sign-up time. */
+  createdAt: string | null | undefined;
+  /** profiles.phone, else the account's phone. */
+  phone: string | null | undefined;
+}
+
+export function isNewPlanUser(input: PlanInput): boolean {
+  if (isOnDemandPhone(input.phone, parseTestPhones(input.config("on_demand_test_phones")))) return true;
+  const cutoff = parseCutoff(input.config("new_plan_users_since"));
+  if (cutoff === null) return false;
+  const created = input.createdAt ? Date.parse(input.createdAt) : NaN;
+  return Number.isFinite(created) && created >= cutoff;
+}
+
+export function resolveUserPlan(input: PlanInput): UserPlan {
+  const trial = parseAmount(input.config("cashfree_trial_amount")) ?? DEFAULT_TRIAL_AMOUNT;
+  const legacyRecurring = parseAmount(input.config("cashfree_recurring_amount")) ?? DEFAULT_RECURRING_AMOUNT;
+  if (!isNewPlanUser(input)) {
+    return { scheme: "legacy", period: "month", trial_amount: trial, recurring_amount: legacyRecurring };
+  }
+  const wanted = asPeriod(input.sourcePeriod) ?? asPeriod(input.config("plan_period")) ?? "month";
+  const weekly = parseAmount(input.config("weekly_amount"));
+  if (wanted === "week" && weekly !== null) {
+    return { scheme: "on_demand", period: "week", trial_amount: trial, recurring_amount: weekly };
+  }
+  const monthly = parseAmount(input.config("monthly_amount")) ?? legacyRecurring;
+  return { scheme: "on_demand", period: "month", trial_amount: trial, recurring_amount: monthly };
+}
+
+/** Whether the app showed this plan: same period, same recurring amount. */
+export function matchesShownPlan(plan: UserPlan, shownPeriod: unknown, shownAmount: unknown): boolean {
+  const amount = typeof shownAmount === "number"
+    ? (Number.isFinite(shownAmount) ? shownAmount : null)
+    : typeof shownAmount === "string"
+    ? parseAmount(shownAmount)
+    : null;
+  return asPeriod(shownPeriod) === plan.period && amount !== null &&
+    Math.abs(amount - plan.recurring_amount) < AMOUNT_TOLERANCE;
+}
+
+/** The name UPI apps show for an ON_DEMAND mandate: plan_name_<period>, else "<app> Monthly/Weekly". */
+export function planNameFor(config: ConfigReader, period: Period, appName: string): string {
+  return config(`plan_name_${period}`) || `${appName} ${period === "week" ? "Weekly" : "Monthly"}`;
+}

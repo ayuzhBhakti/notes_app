@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
 import 'firebase_options.dart';
+import 'l10n/app_localizations.dart';
+import 'models/app_language.dart';
 import 'models/install_source.dart';
 import 'providers.dart';
 import 'screens/app_gate.dart';
@@ -14,6 +16,7 @@ import 'services/deep_link_service.dart';
 import 'services/install_referrer_service.dart';
 import 'services/onboarding_store.dart';
 import 'theme.dart';
+import 'utils/app_locales.dart';
 import 'utils/errors.dart';
 import 'widgets/update_lifecycle.dart';
 
@@ -78,7 +81,11 @@ Future<void> main() async {
   } catch (error) {
     // A failure here means the app can never work, so show why rather than
     // leaving the user on a black screen.
-    runApp(_BootstrapErrorApp(failure: describeError(error)));
+    // Before the store is open, so the language is the default one.
+    runApp(_BootstrapErrorApp(
+      strings: lookupAppLocalizations(AppLanguage.fallback.locale),
+      error: error,
+    ));
     return;
   }
 
@@ -94,14 +101,19 @@ Future<void> main() async {
   );
 }
 
-class NotesApp extends StatelessWidget {
+class NotesApp extends ConsumerWidget {
   const NotesApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
       title: 'Ghar AI',
       debugShowCheckedModeBanner: false,
+      // The whole app follows the language chosen on the first screen or in
+      // Settings, not the phone's: everyone gets the screen to choose.
+      locale: ref.watch(appLanguageProvider).locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: appLocalizationsDelegates,
       theme: buildNotesTheme(Brightness.light),
       darkTheme: buildNotesTheme(Brightness.dark),
       // No `home`: a cold-start deep link reaches Flutter as the platform's
@@ -123,13 +135,18 @@ class NotesApp extends StatelessWidget {
 }
 
 class _BootstrapErrorApp extends StatelessWidget {
-  const _BootstrapErrorApp({required this.failure});
+  const _BootstrapErrorApp({required this.strings, required this.error});
 
-  final AppFailure failure;
+  final AppLocalizations strings;
+  final Object error;
 
   @override
   Widget build(BuildContext context) {
+    final AppFailure failure = describeError(error, strings);
     return MaterialApp(
+      locale: AppLanguage.fallback.locale,
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: appLocalizationsDelegates,
       debugShowCheckedModeBanner: false,
       home: Scaffold(
         body: Padding(
@@ -139,10 +156,13 @@ class _BootstrapErrorApp extends StatelessWidget {
             children: <Widget>[
               const Icon(Icons.error_outline, size: 48),
               const SizedBox(height: 16),
-              const Text(
-                "Ghar AI couldn't start",
+              Text(
+                strings.bootstrapFailed('Ghar AI'),
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 8),
               Text(failure.message, textAlign: TextAlign.center),

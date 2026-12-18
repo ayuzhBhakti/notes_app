@@ -1,0 +1,9 @@
+# gen-l10n: lib/l10n/app_<locale>.arb -> lib/l10n/app_localizations*.dart.
+# English is the template; every other file must carry every key.
+# Hinglish is the locale hi_Latn (Hindi in Latin letters), stored by the app as
+# the code `hinglish` (lib/models/app_language.dart).
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-class: AppLocalizations
+nullable-getter: false

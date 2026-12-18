@@ -2,12 +2,16 @@ import { createServiceClient, loadAppConfig } from "../_shared/app_config.ts";
 import { authenticatedUser } from "../_shared/user_auth.ts";
 import { cashfreeRequest } from "../_shared/cashfree.ts";
 import {
+  isCallersMandate,
   isProfileAccessActive,
+  onDemandCharge,
   recordSubscriptionPayment,
   resolvePlanType,
 } from "../_shared/subscription.ts";
 import { logPayment, logPaymentError } from "../_shared/logger.ts";
 import { paymentTypeFor, previousPaymentStatus, trackUserEvent } from "../_shared/mixpanel.ts";
+import { findOnDemandMandate } from "../_shared/on_demand.ts";
+import { isFirstMonthlyPayment, trackMetaSubscribe } from "../_shared/meta_capi.ts";
 
 const FN = "verify-cashfree-subscription";
 
@@ -18,6 +22,7 @@ interface VerifyRequest {
 interface CashfreeSubscription {
   subscription_id: string;
   subscription_status: string;
+  subscription_tags?: Record<string, string> | null;
   plan_details?: {
     plan_id?: string;
   };
@@ -134,6 +139,17 @@ Deno.serve(async (req) => {
       `/subscriptions/${encodeURIComponent(subscriptionId)}`,
     );
 
+    // The id may come from the request body: record nothing for a mandate that is not the caller's
+    // (another user's would otherwise be written to this account and give it access).
+    const owned = await isCallersMandate(serviceClient, user.id, subscriptionId, {
+      profileMandateId: profile?.cashfree_subscription_id ?? null,
+      tagUserId: cashfree.subscription_tags?.user_id ?? null,
+    });
+    if (!owned) {
+      logPayment(FN, "not_callers_mandate", { userId: user.id, subscriptionId }, "warn");
+      return jsonResponse({ error: "Not your subscription", code: "not_owner" }, 403);
+    }
+
     const payments = await cashfreeRequest<CashfreeSubscriptionPayment[]>(
       config,
       "GET",
@@ -158,6 +174,13 @@ Deno.serve(async (req) => {
       })),
     });
 
+    // An ON_DEMAND mandate's payments are recorded by its own period and at what was taken, under
+    // the same payment ids on-demand-debits and the webhook use: whoever comes first records each
+    // once. null: a PERIODIC mandate, handled exactly as before.
+    const mandate = payments.some((payment) => payment.payment_status?.toUpperCase() === "SUCCESS")
+      ? await findOnDemandMandate(serviceClient, cashfree.subscription_id)
+      : null;
+
     for (const payment of payments) {
       if (payment.payment_status?.toUpperCase() !== "SUCCESS") {
         continue;
@@ -166,11 +189,22 @@ Deno.serve(async (req) => {
       const rawAmount = typeof payment.payment_amount === "number"
         ? payment.payment_amount
         : Number.parseFloat(String(payment.payment_amount ?? ""));
+      const charge = mandate
+        ? onDemandCharge(
+          mandate,
+          payment.payment_id ?? payment.cf_payment_id,
+          payment.payment_type,
+          Number.isFinite(rawAmount) ? rawAmount : null,
+          config,
+        )
+        : null;
       const amount = Number.isFinite(rawAmount)
         ? rawAmount
         : config.cashfreeRecurringAmount;
-      const planType = resolvePlanType(payment.payment_type, amount, config);
-      const resolvedAmount = planType === "trial"
+      const planType = charge?.planType ?? resolvePlanType(payment.payment_type, amount, config);
+      const resolvedAmount = charge
+        ? charge.amount
+        : planType === "trial"
         ? config.cashfreeTrialAmount
         : config.cashfreeRecurringAmount;
 
@@ -197,6 +231,7 @@ Deno.serve(async (req) => {
         planType,
         status: "success",
         paidAt: payment.payment_time ?? null,
+        mandate,
       });
       // The webhook may have recorded (and sent) this payment already.
       if (inserted) {
@@ -213,8 +248,30 @@ Deno.serve(async (req) => {
             amount: resolvedAmount,
             currency: "INR",
             via: "verify",
+            ...(mandate ? { plan_period: mandate.period } : {}),
           },
         });
+        // An on-demand debit is reported by whichever path records it first, this one included,
+        // with the webhook's rule: Meta Subscribe once per user, for their first paid period, never
+        // for the daily test cycle. PERIODIC mandates are reported by the webhook only, as before.
+        if (
+          mandate && mandate.cadence !== "test_daily" && planType === "monthly" &&
+          await isFirstMonthlyPayment(serviceClient, user.id, paymentId) === true
+        ) {
+          const { data: metaProfile } = await serviceClient
+            .from("profiles")
+            .select("meta_anon_id")
+            .eq("id", user.id)
+            .maybeSingle<{ meta_anon_id: string | null }>();
+          await trackMetaSubscribe(FN, {
+            accessToken: config.metaCapiAccessToken,
+            datasetId: config.metaCapiDatasetId,
+            anonId: metaProfile?.meta_anon_id ?? null,
+            amount: resolvedAmount,
+            currency: "INR",
+            eventId: paymentId,
+          });
+        }
       }
     }
 

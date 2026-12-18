@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderException;
 
+import '../l10n/app_localizations.dart';
 import '../services/evos_backend.dart' show BackendError, BackendFailure;
 import '../services/payment_gateway.dart' show PaymentError, PaymentFailure;
 
@@ -24,101 +25,65 @@ String errorCode(Object error) {
   return error.runtimeType.toString();
 }
 
-/// Maps any thrown object to something worth showing a user.
-AppFailure describeError(Object error) {
+/// Maps any thrown object to something worth showing a user, in the app's
+/// language ([l]).
+AppFailure describeError(Object error, AppLocalizations l) {
   // Riverpod 3 wraps errors that propagate through ref.watch/ref.read. Unwrap
   // first or every message would read "ProviderException".
   if (error is ProviderException) {
-    return describeError(error.exception);
+    return describeError(error.exception, l);
   }
 
   if (error is BackendFailure) {
     return switch (error.kind) {
-      BackendError.network => const AppFailure(
-          "We couldn't reach the server.",
-          hint: 'Check your connection and try again.',
-        ),
-      BackendError.invalidPhone =>
-        const AppFailure('Enter a valid 10-digit mobile number.'),
-      BackendError.tooManyRequests => const AppFailure(
-          'Too many attempts.',
-          hint: 'Wait a minute, then try again.',
-        ),
-      BackendError.wrongCode => const AppFailure(
-          "That code isn't right, or it has expired.",
-          hint: 'Check the SMS, or ask for a new code.',
-        ),
-      BackendError.signedOut =>
-        const AppFailure('You have been signed out. Sign in again.'),
-      BackendError.countryNotSupported => const AppFailure(
-          "We can't send codes to this country yet.",
-          hint: 'Use an Indian mobile number.',
-        ),
-      BackendError.alreadySubscribed =>
-        const AppFailure('Your subscription is already active.'),
-      BackendError.notConfigured ||
-      BackendError.server =>
-        AppFailure(
-          'Something went wrong on our side. Try again.',
+      BackendError.network =>
+        AppFailure(l.errNetwork, hint: l.errNetworkHint),
+      BackendError.invalidPhone => AppFailure(l.phoneInvalidIndia),
+      BackendError.tooManyRequests =>
+        AppFailure(l.errTooMany, hint: l.errTooManyHint),
+      BackendError.wrongCode =>
+        AppFailure(l.errWrongCode, hint: l.errWrongCodeHint),
+      BackendError.signedOut => AppFailure(l.errSignedOut),
+      BackendError.countryNotSupported =>
+        AppFailure(l.errCountry, hint: l.errCountryHint),
+      BackendError.alreadySubscribed => AppFailure(l.errAlreadySubscribed),
+      BackendError.planChanged => AppFailure(l.errPlanChanged),
+      BackendError.notConfigured || BackendError.server => AppFailure(
+          l.errServer,
           // Lets a tester or a support request say exactly what failed.
-          hint: error.code == null ? null : 'Error code: ${error.code}',
+          hint: error.code == null ? null : l.errCodeHint(error.code!),
         ),
     };
   }
 
   if (error is PaymentFailure) {
     return switch (error.kind) {
-      PaymentError.upiAppUnavailable => const AppFailure(
-          "That UPI app couldn't be opened.",
-          hint: 'Choose another UPI app.',
-        ),
-      PaymentError.declined => const AppFailure(
-          "The payment didn't go through.",
-          hint: 'Nothing was charged. Try again, or use another UPI app.',
-        ),
-      PaymentError.pending => const AppFailure(
-          "We're still confirming your payment.",
-          hint: 'This can take a minute. If the payment went through, you '
-              'will be let in on your own.',
-        ),
-      PaymentError.slowNetwork => const AppFailure(
-          "We couldn't reach the server.",
-          hint: 'Check your connection and try again. Nothing was charged.',
-        ),
-      PaymentError.unsupported =>
-        const AppFailure('Payments are not available on this device.'),
+      PaymentError.upiAppUnavailable =>
+        AppFailure(l.errUpiUnavailable, hint: l.errUpiUnavailableHint),
+      PaymentError.declined =>
+        AppFailure(l.errDeclined, hint: l.errDeclinedHint),
+      PaymentError.pending => AppFailure(l.errPending, hint: l.errPendingHint),
+      PaymentError.slowNetwork =>
+        AppFailure(l.errNetwork, hint: l.errSlowNetworkHint),
+      PaymentError.unsupported => AppFailure(l.errUnsupported),
     };
   }
 
+  // The Firebase notes path is unused since 2026-10-22; kept worded in case
+  // a device with an old session still reaches it.
   if (error is FirebaseAuthException) {
-    switch (error.code) {
-      case 'network-request-failed':
-        return const AppFailure('No network connection.');
-      default:
-        return AppFailure(error.message ?? 'Authentication failed.');
-    }
+    return error.code == 'network-request-failed'
+        ? AppFailure(l.errNetwork, hint: l.errNetworkHint)
+        : AppFailure(l.errGeneric);
   }
 
   if (error is FirebaseException) {
-    switch (error.code) {
-      case 'permission-denied':
-        return const AppFailure(
-          "You do not have permission to do that.",
-          hint: 'Check that the Firestore security rules are published.',
-        );
-      case 'unauthenticated':
-        return const AppFailure('You are signed out.');
-      case 'unavailable':
-        return const AppFailure(
-          'Cannot reach Firestore. Your changes are saved locally and will '
-          'sync when you are back online.',
-        );
-      default:
-        return AppFailure(error.message ?? 'Something went wrong.');
-    }
+    return switch (error.code) {
+      'unauthenticated' => AppFailure(l.errSignedOut),
+      'unavailable' => AppFailure(l.errNetwork, hint: l.errNetworkHint),
+      _ => AppFailure(l.errGeneric),
+    };
   }
 
-  if (error is StateError) return AppFailure(error.message);
-
-  return const AppFailure('Something went wrong.');
+  return AppFailure(l.errGeneric);
 }

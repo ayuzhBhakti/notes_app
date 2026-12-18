@@ -138,14 +138,56 @@ function resolve(map: AppConfigMap, key: string): string {
   return pickString(map[key], Deno.env.get(key.toUpperCase()));
 }
 
+/**
+ * The install source's webview_sources.plan_period (month or week for that source's new users), or
+ * null. Best-effort, like applySourcePricing: no row, no column yet (before migration
+ * 20261216120000) or any error means the global app_config.plan_period applies.
+ */
+export async function loadSourcePeriod(
+  client: SupabaseClient,
+  installSource: string | null | undefined,
+): Promise<string | null> {
+  const source = installSource?.trim().toLowerCase();
+  if (!source || source === "unknown") return null;
+  try {
+    const { data, error } = await client
+      .from("webview_sources")
+      .select("plan_period")
+      .eq("source", source)
+      .eq("is_active", true)
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    const value = (data as unknown as Record<string, unknown>).plan_period;
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 export async function loadAppConfig(
   client: SupabaseClient = createServiceClient(),
   installSource?: string | null,
 ): Promise<ResolvedAppConfig> {
+  return (await loadAppConfigWithMap(client, installSource)).config;
+}
+
+/**
+ * The resolved config and the rows it came from, with the install source's pricing overlaid on
+ * both: the rows feed the plan rule (plan_scheme.ts) and the retry ladder.
+ */
+export async function loadAppConfigWithMap(
+  client: SupabaseClient = createServiceClient(),
+  installSource?: string | null,
+): Promise<{ config: ResolvedAppConfig; map: AppConfigMap }> {
   const map = await loadConfigMap(client);
   // Per-source plan/prices override the global ones (Phase B). Best-effort.
   await applySourcePricing(client, map, installSource);
+  return { config: resolveAppConfig(map), map };
+}
 
+/** The config the payment functions use, from the rows (secrets fall back to function secrets). */
+export function resolveAppConfig(map: AppConfigMap): ResolvedAppConfig {
   const cashfreeAppId = resolve(map, "cashfree_app_id");
   const cashfreeSecretKey = resolve(map, "cashfree_secret_key");
   if (!cashfreeAppId || !cashfreeSecretKey) {

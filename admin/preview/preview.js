@@ -3,7 +3,7 @@
 // The app's own timings are kept: the slideshow moves every 2s and the
 // social-proof strip every 3s, as phone_screen.dart and paywall_screen.dart do.
 
-import { resolveConfig } from "./resolve.js";
+import { LANGUAGES, planFor, resolveConfig } from "./resolve.js";
 import { accentColors, colorScheme, cssVars } from "./theme.js";
 import { renderScreen, SCREEN_H, SCREEN_W, SCREENS } from "./screens.js";
 
@@ -21,10 +21,26 @@ const GHOSTABLE = new Set(["subtitle", "rating", "media", "social", "carousel"])
 const phoneHtml = (attrs = "") =>
   `<div class="phone" ${attrs}><div class="phone-screen"><div class="screen-host"></div></div></div>`;
 
+const LANGUAGE_NAMES = Object.freeze({
+  hi: "Hindi", hinglish: "Hinglish", en: "English", mr: "Marathi",
+  te: "Telugu", ta: "Tamil", kn: "Kannada", ml: "Malayalam",
+});
+const LANGUAGE_OPTIONS = LANGUAGES.map((code) =>
+  `<option value="${code}"${code === "en" ? " selected" : ""}>${LANGUAGE_NAMES[code] ?? code}</option>`
+).join("");
+
 const TEMPLATE = `
   <div class="pv-bar">
     <div class="pv-heading"><span class="ms">smartphone</span> Live preview</div>
     <div class="pv-actions">
+      <select class="pv-chip" data-pick="language" title="The app's language: per-language rows (key_hi, key_ta, ...) and the app's own words">
+        ${LANGUAGE_OPTIONS}
+      </select>
+      <select class="pv-chip" data-pick="plan" title="Which plan the paywall shows: an account from before the switch-on, or a new user's month or week">
+        <option value="legacy">Old account</option>
+        <option value="month">New user: month</option>
+        <option value="week">New user: week</option>
+      </select>
       <button type="button" class="pv-chip" data-act="sound" hidden></button>
       <button type="button" class="pv-chip" data-act="dark"></button>
       <button type="button" class="pv-chip" data-act="mode"></button>
@@ -74,6 +90,9 @@ export function createPreview(root) {
   const iframe = webLayer.querySelector("iframe");
 
   const state = {
+    rows: {},
+    language: "en",
+    plan: "legacy",
     cfg: resolveConfig({}),
     screen: "paywall",
     mode: "focus",
@@ -93,7 +112,6 @@ export function createPreview(root) {
     slideIndex: state.slideIndex,
     socialIndex: state.socialIndex,
     ghost: live && state.focus && GHOSTABLE.has(state.focus.part) ? state.focus.part : null,
-    noUpiApp: state.focus?.part === "upi-select",
   });
 
   function paint(host, id, vars, live) {
@@ -104,6 +122,18 @@ export function createPreview(root) {
     host.innerHTML = renderScreen(id, state.cfg, screenState(live));
     host.querySelectorAll(".scroll").forEach((s, i) => { s.scrollTop = scrolls[i] ?? 0; });
     markFocusedPart(host);
+    fitText(host);
+  }
+
+  /** Shrinks each .fit label to its box, as the app's FittedBox(scaleDown) does. */
+  function fitText(host) {
+    host.querySelectorAll(".fit").forEach((el) => {
+      el.style.transform = "";
+      const box = el.parentElement;
+      const style = getComputedStyle(box);
+      const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (el.scrollWidth > room && room > 0) el.style.transform = `scale(${room / el.scrollWidth})`;
+    });
   }
 
   function render() {
@@ -350,6 +380,25 @@ export function createPreview(root) {
     if (img.dataset.err === "bad") img.classList.add("bad");
   }, true); // error does not bubble; capture it
 
+  function resolveAndPaint() {
+    const cfg = resolveConfig(state.rows, {
+      language: state.language,
+      plan: planFor(state.rows, state.plan),
+    });
+    if (cfg.loginSlides.length !== state.cfg.loginSlides.length) state.slideIndex = 0;
+    if (cfg.socialProofs.length !== state.cfg.socialProofs.length) state.socialIndex = 0;
+    state.cfg = cfg;
+    schedule();
+  }
+
+  root.addEventListener("change", (event) => {
+    const pick = event.target.closest("[data-pick]");
+    if (!pick) return;
+    if (pick.dataset.pick === "language") state.language = pick.value;
+    if (pick.dataset.pick === "plan") state.plan = pick.value;
+    resolveAndPaint();
+  });
+
   render();
 
   return {
@@ -361,11 +410,8 @@ export function createPreview(root) {
     },
     /** New settings rows (global merged with this source's overrides). */
     update(rows) {
-      const cfg = resolveConfig(rows);
-      if (cfg.loginSlides.length !== state.cfg.loginSlides.length) state.slideIndex = 0;
-      if (cfg.socialProofs.length !== state.cfg.socialProofs.length) state.socialIndex = 0;
-      state.cfg = cfg;
-      schedule();
+      state.rows = rows;
+      resolveAndPaint();
     },
     /** A field gained focus: show its screen and point at its part. */
     focusField(meta) {

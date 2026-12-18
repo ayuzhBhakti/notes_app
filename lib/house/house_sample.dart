@@ -49,7 +49,14 @@ class HouseSampleBook {
   /// Newest first, as the server lists them.
   List<HouseSession> get sessions => _sessions.reversed.toList();
 
-  HouseResult makeNaksha({String? sessionId, HouseForm? form}) {
+  /// Designs a sample plot pretends to have, for "another design".
+  static const int _sampleVariants = 3;
+
+  HouseResult makeNaksha({
+    String? sessionId,
+    HouseForm? form,
+    PlanChoices? choices,
+  }) {
     final HouseSession? current = sessionId == null ? null : _find(sessionId);
     final HouseForm of = current?.form ?? form!;
     _takeOne();
@@ -62,20 +69,23 @@ class HouseSampleBook {
         nakshaStatus: NakshaStatus.ready,
         naksha: _plan(of),
         kharcha: current?.kharcha,
+        plan: PlanInfo(
+          choices: choices ?? of.choices,
+          variant: 0,
+          variants: _sampleVariants,
+          notes: const <PlanNote>[],
+        ),
       ),
     );
-    return HouseResult(
-      session: session,
-      quota: quota,
-      // The sample never reads what was written.
-      notesApplied: of.notes.isEmpty ? null : false,
-    );
+    return HouseResult(session: session, quota: quota);
   }
 
-  HouseResult changeNaksha(String sessionId, String changes) {
+  /// New [choices], or the next design ("another design") when null. The
+  /// sample's drawing stays the same: this is test mode, not the planner.
+  HouseResult changeNaksha(String sessionId, {PlanChoices? choices}) {
     final HouseSession current = _find(sessionId);
     _takeOne();
-    // The same sample plan again: there is no AI here to read the change.
+    final PlanInfo? before = current.plan;
     final HouseSession session = _save(
       HouseSession(
         id: current.id,
@@ -84,8 +94,13 @@ class HouseSampleBook {
         updatedAt: DateTime.now().toUtc(),
         nakshaStatus: NakshaStatus.ready,
         naksha: _plan(current.form),
-        madeByAi: true,
         kharcha: current.kharcha,
+        plan: PlanInfo(
+          choices: choices ?? before?.choices ?? current.form.choices,
+          variant: choices != null ? 0 : ((before?.variant ?? 0) + 1) % _sampleVariants,
+          variants: _sampleVariants,
+          notes: const <PlanNote>[],
+        ),
       ),
     );
     return HouseResult(session: session, quota: quota);

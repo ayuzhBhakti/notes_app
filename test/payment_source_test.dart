@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:evos/models/attribution.dart';
+import 'package:evos/models/my_plan.dart';
 import 'package:evos/services/evos_backend.dart';
 import 'package:evos/services/payment_gateway.dart';
 
@@ -9,6 +10,7 @@ import 'package:evos/services/payment_gateway.dart';
 /// lets the subscribe flow run to a confirmed mandate.
 class _RecordingBackend implements EvosBackend {
   String? passedSource;
+  PlanShown? passedShown;
   bool createCalled = false;
 
   // Nothing here makes house plans: those calls are not part of a payment.
@@ -16,9 +18,13 @@ class _RecordingBackend implements EvosBackend {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<SubscriptionSession> createSubscription(String? installSource) async {
+  Future<SubscriptionSession> createSubscription(
+    String? installSource, {
+    PlanShown? shown,
+  }) async {
     createCalled = true;
     passedSource = installSource;
+    passedShown = shown;
     return const SubscriptionSession(
       subscriptionId: 'sub_1',
       sessionId: 'sess_1',
@@ -50,6 +56,9 @@ class _RecordingBackend implements EvosBackend {
   @override
   Future<SignInResult> verifyOtp(String phoneE164, String code) async =>
       const SignInResult(userId: 'u', isNewUser: false);
+
+  @override
+  Future<SignInResult?> signInWithNumber(String phoneE164) async => null;
 
   @override
   Future<void> signOut() async {}
@@ -122,5 +131,28 @@ void main() {
     );
 
     expect(backend.passedSource, isNull);
+    expect(backend.passedShown, isNull);
+  });
+
+  test('what the paywall showed reaches the backend unchanged', () async {
+    final _RecordingBackend backend = _RecordingBackend();
+    final CashfreePaymentGateway gateway = CashfreePaymentGateway(
+      backend,
+      platform: _FakePlatform(),
+      callbackGrace: const Duration(milliseconds: 1),
+      holdInterval: const Duration(milliseconds: 1),
+    );
+    const PlanShown shown = PlanShown(
+      period: PlanPeriod.week,
+      amount: 99,
+      language: 'te',
+    );
+
+    await gateway.subscribe(
+      const UpiApp(packageName: 'com.example.upi', name: 'UPI'),
+      shown: shown,
+    );
+
+    expect(backend.passedShown, same(shown));
   });
 }

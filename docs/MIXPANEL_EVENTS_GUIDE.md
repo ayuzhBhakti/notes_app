@@ -27,7 +27,7 @@ The full technical list is in [10-analytics.md](10-analytics.md). Making campaig
 ```
 
 - **Before sign-in**, Mixpanel knows the user only by their phone (device).
-- **At sign-in** (`OTP Verified`) the app tells Mixpanel who the user is, by their account id (never the phone number).
+- **At sign-in** (`OTP Verified`, whether by code or, while the backend switch is off, by number alone: see its `method`) the app tells Mixpanel who the user is, by their account id (never the phone number).
 - **Server events** use the same account id, so they land on the same user.
 
 ---
@@ -45,7 +45,7 @@ The main events in the order a new user sends them:
 | 5 | `OTP Requested` | App |
 | 6 | `OTP Verified` (user is signed in and identified) | App |
 | 7 | `Paywall Viewed` | App |
-| 8 | `Checkout Started` (tapped "Try Now") | App |
+| 8 | `Checkout Started` (tapped "Pay Now", "Try Now" before 2026-12-17) | App |
 | 9 | `Subscription Succeeded` (₹3 trial approved) | App |
 | 10 | `Payment Succeeded`, `payment_type` = `trial` | Server |
 | 11 | `House Home Viewed` | App |
@@ -99,8 +99,8 @@ These are the user's **latest** ad. If they later open a link with a different c
 | `Phone Entry Viewed` | The mobile-number screen opens | — |
 | `OTP Requested` | "Send code" or "Resend code" is tapped | `resend`, `country` (e.g. `IN`) |
 | `OTP Request Failed` | The code could not be sent | `reason` |
-| `OTP Verified` | The code was right; the user is now identified | `new_user` |
-| `OTP Verify Failed` | The code was wrong, or could not be checked | `reason` |
+| `OTP Verified` | The user signed in and is now identified: with the code, or with the number alone while the backend switch `login_otp_required` is off | `new_user`, `method` (`otp` or `number`) |
+| `OTP Verify Failed` | The code was wrong or could not be checked, or a sign-in by number alone failed | `reason`, `method` (`otp` or `number`) |
 | `Review Account Signed In` | The Play review number signed in (not a real user) | — |
 | `App Update Prompted` | Google Play's update screen was shown (`forced` = must update, `optional` = background update) | `mode`, `available_version_code` |
 | `App Update Answered` | The user left Play's update screen | `mode`, `accepted` (yes/no) |
@@ -112,7 +112,7 @@ These are the user's **latest** ad. If they later open a link with a different c
 |---|---|---|
 | `Paywall Viewed` | The paywall opens | — |
 | `UPI App Selected` | The user picks a different UPI app | `upi_app` (e.g. PhonePe) |
-| `Checkout Started` | "Try Now" is tapped | `plan_id`, `upi_app` |
+| `Checkout Started` | "Pay Now" is tapped and a UPI app is used | `plan_id`, `upi_app` |
 | `Subscription Succeeded` | The ₹3 trial mandate was approved | `plan_id`, `amount`, `currency`, `simulated` |
 | `Checkout Cancelled` | The user backed out of the UPI app | `plan_id` |
 | `Checkout Failed` | The payment failed or could not start | `plan_id`, `reason` |
@@ -126,11 +126,13 @@ Everyone who is signed in sees the home screen. The events never carry the pinco
 | `House Home Viewed` | The home screen opens, on every launch of a signed-in phone | — |
 | `House History Viewed` | The History tab is opened | `plots` |
 | `House Plot Opened` | A plot is opened from History | `has_plan`, `has_cost` |
-| `House Plan Requested` | A plan, a change or a cost is asked for | `kind`: `naksha`, `change` or `kharcha`; `new_plot` |
-| `House Plan Made` | The server made it | `kind`, `by_ai`, `plans_left` |
+| `House Plan Requested` | A plan, a change, another design or a cost is asked for | `kind`: `naksha`, `change`, `another` or `kharcha`; `new_plot`; `choices_set` |
+| `House Plan Made` | The server made it | `kind`, `plans_left`, `design`, `plan_notes` |
 | `House Plan Failed` | It was refused or failed | `kind`, `reason` (a short code, such as `dailyLimit`) |
-| `House Plan Shared` | A plan or a cost was shared | `kind`: `naksha` or `kharcha` |
-| `House Language Changed` | The language was changed in Settings | `language`: `hi` or `en` |
+| `House Plan Shared` | A plan, a cost or the 3D view was shared | `kind`: `naksha`, `kharcha` or `model_3d` |
+| `House 3D Viewed` | The 3D tab of a plan was opened (free, made on the phone) | `floors`, `mode`: `dollhouse` or `outside` |
+| `House Pack Shared` | The house pack (one PDF: 3D views, each floor's plan and rooms, the cost) was made on the phone and handed to the share sheet | `floors`, `pages`, `ms` (time to make it), `with_cost` |
+| `Language Selected` | A language was confirmed on the language screen: a fresh install's first screen, or Settings' Language row (since 2026-12-16; replaces `House Language Changed`) | `language`: `hi`, `hinglish`, `en`, `mr`, `te`, `ta`, `kn` or `ml`. `from`: `onboarding` or `settings` |
 
 ### Settings and notes
 
@@ -156,7 +158,7 @@ The app and the backend together tell Facebook about four moments, so Meta ads c
 | Facebook event | Sent by | When |
 |---|---|---|
 | Complete registration | App | A new account signed in for the first time |
-| Initiated checkout | App | "Try Now" was tapped |
+| Initiated checkout | App | "Pay Now" was tapped |
 | StartTrial | App | A real (not test) ₹3 trial payment succeeded |
 | Subscribe | Backend (`cashfree-webhook`) | The user's first real monthly debit is recorded (once per user; renewals send nothing). Value: the amount charged, as set in the backend. Needs the private rows `meta_capi_access_token` and `meta_capi_dataset_id` filled in; both are blank until someone fills them in Events Manager |
 

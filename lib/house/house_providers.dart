@@ -13,32 +13,9 @@ import 'house_strings.dart';
 // The house screens' state. Kept out of providers.dart, which is the
 // onboarding and payment state and long enough already.
 
-/// The language of the house screens, saved on the device.
-class HouseLanguageController extends Notifier<HouseLanguage> {
-  @override
-  HouseLanguage build() => HouseLanguage.fromCode(
-        ref.watch(onboardingStoreProvider).houseLanguage,
-      );
-
-  void choose(HouseLanguage language) {
-    if (language == state) return;
-    state = language;
-    // Not awaited: SharedPreferences updates its in-memory copy at once.
-    unawaited(
-      ref.read(onboardingStoreProvider).saveHouseLanguage(language.code),
-    );
-    ref.read(analyticsProvider).houseLanguageChanged(language.code);
-  }
-}
-
-final NotifierProvider<HouseLanguageController, HouseLanguage>
-    houseLanguageProvider =
-    NotifierProvider<HouseLanguageController, HouseLanguage>(
-  HouseLanguageController.new,
-);
-
+/// The house screens' words, in the app's language (lib/l10n).
 final Provider<HouseStrings> houseStringsProvider = Provider<HouseStrings>(
-  (Ref ref) => HouseStrings.of(ref.watch(houseLanguageProvider)),
+  (Ref ref) => HouseStrings.of(ref.watch(appStringsProvider)),
 );
 
 /// A failed read is shown with a "Try again" button. Riverpod's own retries
@@ -161,25 +138,37 @@ class HouseActions {
 
   final Ref _ref;
 
-  Future<HouseResult> makeNaksha({HouseForm? form, String? sessionId}) => _run(
+  Future<HouseResult> makeNaksha({
+    HouseForm? form,
+    String? sessionId,
+    PlanChoices? choices,
+  }) =>
+      _run(
         'naksha',
         <String, Object>{
           'new_plot': sessionId == null,
           if (form != null) ...<String, Object>{
-            'has_notes': form.notes.isNotEmpty,
+            'choices_set': form.choices.toJson().length,
             'upper_floors': form.upperFloors,
             'quality': form.quality.name,
             'scope': form.scope.name,
           },
         },
-        (EvosBackend backend) =>
-            backend.makeNaksha(sessionId: sessionId, form: form),
+        (EvosBackend backend) => backend.makeNaksha(
+          sessionId: sessionId,
+          form: form,
+          choices: choices,
+        ),
       );
 
-  Future<HouseResult> changeNaksha(String sessionId, String changes) => _run(
-        'change',
+  /// New [choices] for a plot's plan, or the next design ("another design")
+  /// when null.
+  Future<HouseResult> changeNaksha(String sessionId, {PlanChoices? choices}) =>
+      _run(
+        choices == null ? 'another' : 'change',
         const <String, Object>{},
-        (EvosBackend backend) => backend.changeNaksha(sessionId, changes),
+        (EvosBackend backend) =>
+            backend.changeNaksha(sessionId, choices: choices),
       );
 
   Future<HouseResult> makeKharcha({String? sessionId, HouseForm? form}) => _run(
@@ -201,8 +190,8 @@ class HouseActions {
       _ref.read(houseSessionsProvider.notifier).put(result.session);
       _ref.read(houseQuotaProvider.notifier).set(result.quota);
       analytics.houseMade(kind, <String, Object>{
-        'by_ai': result.session.madeByAi,
-        'notes_applied': ?result.notesApplied,
+        'design': ?result.session.plan?.variant,
+        'plan_notes': ?result.session.plan?.notes.length,
         'plans_left': result.quota.remaining,
       });
       return result;

@@ -39,6 +39,7 @@ The 2026-12-14 backend was pushed and deployed on 2026-12-14: both migrations, `
 | A killed function leaves a plan "being made" | If the function is killed mid-request, the plan stays "being made" on the server and the day's plan is spent. The app shows it as failed after 3 minutes, but the plan is not refunded. |
 | A plan is not given back after a failed change | When the AI answers but nothing can be drawn (`changes_not_applied`), the plan is not given back. This is by design, so the wording of a request cannot be used to make free paid AI calls. |
 | The review number's code is in the repository | The number and code are in the migration and the private `app_config` rows, so anyone who reads the repository can sign in as that number. It can make plans, one of the day's three, but `create-cashfree-subscription` refuses it (`test_account`), so it cannot start a payment. |
+| <a id="sign-in-by-number-alone-accepted-risk"></a>Sign-in by number alone: anyone can sign in as any number (accepted risk, owner's decision 2026-12-17) | **LIVE since 2026-12-18:** `login_otp_required` is `false` on the live project (set on the owner's instruction after release 1.0.10+11 went live). **With the switch off, whoever types a number is signed in as it, with no proof they own it.** A paid number can be shared with anyone; a stranger who types someone's number sees that account's saved plots and can spend its three plans a day; a sign-out from Settings ends only that device's session, but the stranger can sign in again at will. Payments still need the payer's own UPI app, so no money moves without the payer. The owner accepted this because the app holds no confidential data. Only the review number and the test phones are excluded (always their code). Limits: 30 sign-ins an hour per network, 5000 new accounts an hour. **Turning `login_otp_required` back to `true` closes it with no release:** the server then answers `otp_required` and every app sends a code. See [09-deep-link-onboarding.md](09-deep-link-onboarding.md#sign-in-by-number-alone). |
 | Tokens are kept in `shared_preferences` | As the Supabase session was. Not encrypted at rest. |
 | Website written, not uploaded | Since 2026-12-15 `website/` describes Ghar AI (house plans, phone sign-in, the subscription; the privacy policy names OpenRouter and the model's provider). The live copy still describes the Evos notes app until the folder is uploaded. The privacy policy does not name Firebase: `Firebase.initializeApp` still runs at start-up for the unused notes code, but no account or plan data goes to it. |
 | The name and the listing are the owner's | The app is named Ghar AI (since 2026-12-14; new logo and icons the same day, not checked for similar trademarks) and is now a house-planning tool. Whether the store name, listing and icon change is the owner's decision. |
@@ -77,7 +78,7 @@ Unfinished parts of [10-analytics.md](10-analytics.md); its "Known gaps" section
 |------|--------|
 | Not yet seen in the dashboards | Keys were added 2026-10-21 and both services accepted the onboarding events from the test phone (logcat). Nobody has yet looked at them inside Mixpanel or Facebook Events Manager. |
 | Notes events never sent | `Note Created`, `Note Updated`, `Note Deleted`, `Note Restored` and `Note Action Failed` remain as methods on `Analytics`, but nothing reachable calls them since the notes screens were removed on 2026-12-14. |
-| House and sign-in events not seen on a phone | `House Home Viewed`, `House Plan Requested`/`Made`/`Failed`, `House Plan Shared` and the other `House` events (2026-12-14), and `Review Account Signed In`, are covered by widget tests only. |
+| House and sign-in events not seen on a phone | `House Home Viewed`, `House Plan Requested`/`Made`/`Failed`, `House Plan Shared` and the other `House` events (2026-12-14), `House 3D Viewed` and `House Pack Shared` (2026-12-17), and `Review Account Signed In`, are covered by widget tests only. |
 | iOS sends nothing | The SDKs are wired on Android only. |
 | No consent screen | The Facebook SDK collects the advertising ID once configured. Play's advertising-ID declaration must now say yes. |
 | Debug and release share a project | Test runs are mixed in with real users. The 2026-10-21 check already put test-mode events (person `debug-user`, `simulated: true`) into both. |
@@ -108,6 +109,12 @@ Unfinished parts of [10-analytics.md](10-analytics.md); its "Known gaps" section
 | Unconfigured platforms | Web, macOS, Windows and Linux folders exist but the app cannot start on them. |
 | iOS build unverified | Never built on this machine. |
 
+## Redesign (2026-12-17)
+
+- **Live since 2026-12-17 (owner's instruction): `theme_color` = `#4A2BC2` and `login_slide_images` blank**, so sign-in and paywall match the home and the number screen shows the violet header (seen on the test phone). Released app versions also get no slides now and show their older no-carousel layout. The old slide URLs are in TASK_LOG 2026-12-17 for an undo. No `webview_sources` row has slides; three set their own `theme_color`.
+- **Automatic code fill is not verified with a real SMS.** The listener starts without errors on the test phone (release build), but the review number gets no SMS, and test mode sends none. A sign-in with the owner's own number will show Android's "Allow … to read this message?" sheet.
+- **The paywall in 6D was checked in widget tests and a rendered picture, not on a phone:** the review number skips the paywall.
+
 ## Documentation and naming mismatches
 
 - [notes_repository.dart](../lib/services/notes_repository.dart) claims to be "the only file" importing `cloud_firestore`. Other files import it too; see [02-architecture.md](02-architecture.md#import-rules).
@@ -117,3 +124,13 @@ Unfinished parts of [10-analytics.md](10-analytics.md); its "Known gaps" section
 ## Upcoming breakage
 
 - A future Flutter release will fail the Android build while `firebase_auth` and `firebase_core` apply the Kotlin Gradle Plugin. Watch for plugin versions that support Built-in Kotlin.
+
+## House pack (PDF, 2026-12-17)
+
+| Issue | Detail |
+|-------|--------|
+| Not on a phone | Built, unit- and widget-tested, and drawn in tests; never made or shared on a phone. The time to make it was measured only on a Mac in a debug test run (about 0.3–0.7 s for 4–7 pages); a slow phone may take a few seconds, with the spinner showing. |
+| Fonts on a phone | The pages use the bundled Poppins (Latin and Devanagari); Tamil, Telugu, Kannada and Malayalam fall back to the phone's own fonts, as the rest of the app does. Tests draw every page in all eight languages and check nothing is cut, but with the test font, not the phone's. |
+| Picture pages | Each page is one 1240 × 1754 picture (about 150 dpi). Text in the PDF cannot be selected or searched, and printing larger than A4 looks soft. |
+| Room areas | A boxed-in room (an attached toilet) is listed with its own size, and the room around it with its full size, so the areas of a floor add up to more than the floor. |
+| The old picture's bucket | The AI realistic picture (removed 2026-12-17) left one file in the private bucket `house-renders`. Empty it through the Storage API before or after pushing `20261217140000`; the migration deletes the bucket only when it is empty (see [HOUSE_3D_PLAN.md](HOUSE_3D_PLAN.md#as-built-step-2)). |

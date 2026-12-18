@@ -20,8 +20,9 @@ const $ = (id) => document.getElementById(id);
 const HARD_DEFAULTS = {
   app_name: "Ghar AI", theme_color: "#6D28D9",
   cashfree_trial_amount: "3", cashfree_recurring_amount: "299",
-  paywall_title_prefix: "1-Day", paywall_title_suffix: "Trial",
-  paywall_cta_text: "Try Now",
+  // Blank title parts: the app's own "Unlock <app name>" (2026-12-17).
+  paywall_title_prefix: "", paywall_title_suffix: "",
+  paywall_cta_text: "Pay Now {trial}",
 };
 let globalDefaults = {}; // the public app_config rows, as the app reads them
 const defaultFor = (key) => (globalDefaults[key] || HARD_DEFAULTS[key] || "");
