@@ -146,8 +146,18 @@ Deno.serve(async (req) => {
       tagUserId: cashfree.subscription_tags?.user_id ?? null,
     });
     if (!owned) {
-      logPayment(FN, "not_callers_mandate", { userId: user.id, subscriptionId }, "warn");
-      return jsonResponse({ error: "Not your subscription", code: "not_owner" }, 403);
+      // Refused only on an on-demand mandate. A PERIODIC one is logged and checked as before
+      // (owner, 2026-12-29: nothing changes for monthly users); the log shows whether refusing
+      // those too would ever stop a real payer.
+      const onDemand = await findOnDemandMandate(serviceClient, subscriptionId);
+      logPayment(FN, "not_callers_mandate", {
+        userId: user.id,
+        subscriptionId,
+        refused: onDemand !== null,
+      }, "warn");
+      if (onDemand !== null) {
+        return jsonResponse({ error: "Not your subscription", code: "not_owner" }, 403);
+      }
     }
 
     const payments = await cashfreeRequest<CashfreeSubscriptionPayment[]>(
@@ -270,6 +280,7 @@ Deno.serve(async (req) => {
             amount: resolvedAmount,
             currency: "INR",
             eventId: paymentId,
+            minAmount: config.metaSubscribeMinAmount,
           });
         }
       }

@@ -19,6 +19,7 @@ begin
   perform pg_temp.cfg('weekly_amount', '499');
   perform pg_temp.cfg('plan_period', 'month');
   perform pg_temp.cfg('new_plan_users_since', '');
+  perform pg_temp.cfg('new_plan_percent', '100');
   perform pg_temp.cfg('on_demand_test_phones', '');
 end $$;
 
@@ -46,17 +47,26 @@ declare
   new_user uuid := gen_random_uuid();
   old_user uuid := gen_random_uuid();
   test_user uuid := gen_random_uuid();
+  -- New accounts in buckets 19 and 20, either side of a 20 percent split. The random head keeps
+  -- them clear of live rows; the last 8 hex digits decide the bucket.
+  in_user uuid := (left(gen_random_uuid()::text, 28) || '00000013')::uuid;
+  out_user uuid := (left(gen_random_uuid()::text, 28) || '00000014')::uuid;
+  v_percent text;
   src text := 'zz_plan_test_' || floor(random() * 1e9)::text;
 begin
   -- Two accounts on either side of 2026-12-20 10:00 UTC, and one with a test phone.
   insert into auth.users (id, phone, created_at) values
     (new_user, '919000000001', '2026-12-20T10:00:00Z'),
     (old_user, '919000000002', '2026-12-01T10:00:00Z'),
-    (test_user, '919818599930', '2026-12-01T10:00:00Z');
+    (test_user, '919818599930', '2026-12-01T10:00:00Z'),
+    (in_user, '919000000003', '2026-12-20T10:00:00Z'),
+    (out_user, '919000000004', '2026-12-20T10:00:00Z');
   insert into public.profiles (id, phone, created_at) values
     (new_user, '919000000001', '2026-12-20T10:00:00Z'),
     (old_user, '919000000002', '2026-12-01T10:00:00Z'),
-    (test_user, '919818599930', '2026-12-01T10:00:00Z')
+    (test_user, '919818599930', '2026-12-01T10:00:00Z'),
+    (in_user, '919000000003', '2026-12-20T10:00:00Z'),
+    (out_user, '919000000004', '2026-12-20T10:00:00Z')
   on conflict (id) do update set phone = excluded.phone, created_at = excluded.created_at;
 
   -- Parsing, as parseAmount / parseCutoff.
@@ -79,6 +89,23 @@ begin
   if public.plan_cutoff_or_null('') is not null or public.plan_cutoff_or_null('tomorrow') is not null
      or public.plan_cutoff_or_null('2026-13-01') is not null or public.plan_cutoff_or_null('20/12/2026') is not null then
     raise exception 'bad cut-offs must be null';
+  end if;
+
+  -- The split's parsing and buckets, as parsePercent / planBucket.
+  if public.plan_percent('0') <> 0 or public.plan_percent(' 20 ') <> 20 or public.plan_percent('100') <> 100 then
+    raise exception 'percent parsing';
+  end if;
+  foreach v_percent in array array['', '101', '999', '1000', '-5', '20%', '20.5', 'all', null] loop
+    if public.plan_percent(v_percent) is distinct from 0 then
+      raise exception 'bad percent % must be 0', v_percent;
+    end if;
+  end loop;
+  if public.plan_bucket('11111111-2222-4333-8444-555500000000') <> 0
+     or public.plan_bucket('11111111-2222-4333-8444-555500000013') <> 19
+     or public.plan_bucket('11111111-2222-4333-8444-555500000014') <> 20
+     or public.plan_bucket('11111111-2222-4333-8444-5555ffffffff') <> 95
+     or public.plan_bucket('11111111-2222-4333-8444-5555deadbeef') <> 59 then
+    raise exception 'buckets differ from planBucket';
   end if;
 
   -- A blank cut-off keeps everyone legacy at today's price.
@@ -151,6 +178,26 @@ begin
   perform pg_temp.expect('test phone', pg_temp.plan_for(test_user), pg_temp.plan('on_demand', 'month', 3, 299));
   perform pg_temp.expect('not a test phone', pg_temp.plan_for(old_user), pg_temp.plan('legacy', 'month', 3, 299));
 
+  -- The split: only accounts in buckets below new_plan_percent get the new plan.
+  perform pg_temp.base();
+  perform pg_temp.cfg('new_plan_users_since', '2026-12-15');
+  perform pg_temp.cfg('plan_period', 'week');
+  perform pg_temp.cfg('new_plan_percent', '20');
+  perform pg_temp.expect('split: bucket 19', pg_temp.plan_for(in_user), pg_temp.plan('on_demand', 'week', 3, 499));
+  perform pg_temp.expect('split: bucket 20', pg_temp.plan_for(out_user), pg_temp.plan('legacy', 'month', 3, 299));
+  perform pg_temp.cfg('new_plan_percent', '100');
+  perform pg_temp.expect('100 percent', pg_temp.plan_for(out_user), pg_temp.plan('on_demand', 'week', 3, 499));
+  perform pg_temp.expect('100 percent, old account', pg_temp.plan_for(old_user), pg_temp.plan('legacy', 'month', 3, 299));
+  foreach v_percent in array array['0', '', '20%'] loop
+    perform pg_temp.cfg('new_plan_percent', v_percent);
+    perform pg_temp.expect('percent "' || v_percent || '"', pg_temp.plan_for(in_user), pg_temp.plan('legacy', 'month', 3, 299));
+  end loop;
+  delete from public.app_config where key = 'new_plan_percent';
+  perform pg_temp.expect('no percent row', pg_temp.plan_for(in_user), pg_temp.plan('legacy', 'month', 3, 299));
+  perform pg_temp.cfg('new_plan_percent', '0');
+  perform pg_temp.cfg('on_demand_test_phones', '9818599930');
+  perform pg_temp.expect('test phone at 0 percent', pg_temp.plan_for(test_user), pg_temp.plan('on_demand', 'week', 3, 499));
+
   -- Unusable trial and price rows fall back to 3 and 299.
   perform pg_temp.base();
   perform pg_temp.cfg('cashfree_trial_amount', '');
@@ -177,6 +224,8 @@ begin
   if not has_function_privilege('authenticated', 'public.my_plan(text)', 'execute') then raise exception 'authenticated cannot call my_plan'; end if;
   if has_function_privilege('authenticated', 'public.plan_amount_or_null(text)', 'execute')
      or has_function_privilege('authenticated', 'public.plan_cutoff_or_null(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.plan_percent(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.plan_bucket(uuid)', 'execute')
      or has_function_privilege('authenticated', 'public.run_on_demand_debits()', 'execute')
      or has_function_privilege('anon', 'public.run_on_demand_debits()', 'execute') then
     raise exception 'a helper or the job is callable by the app';
@@ -198,11 +247,12 @@ begin
   if (select count(*) from public.app_config where key in (
         'new_plan_users_since', 'plan_period', 'monthly_amount', 'weekly_amount', 'plan_name_month', 'plan_name_week',
         'debit_retry_enabled', 'debit_retry_amounts_month', 'debit_retry_gap_hours_month', 'debit_retry_amounts_week',
-        'debit_retry_gap_hours_week', 'on_demand_test_phones', 'on_demand_debits_url', 'debit_cron_secret')) <> 14 then
+        'debit_retry_gap_hours_week', 'on_demand_test_phones', 'on_demand_debits_url', 'debit_cron_secret',
+        'new_plan_percent')) <> 15 then
     raise exception 'a settings row is missing';
   end if;
   if exists (select from public.app_config
-             where key in ('new_plan_users_since', 'debit_retry_enabled', 'debit_retry_amounts_month',
+             where key in ('new_plan_users_since', 'new_plan_percent', 'debit_retry_enabled', 'debit_retry_amounts_month',
                            'debit_retry_gap_hours_month', 'debit_retry_amounts_week', 'debit_retry_gap_hours_week',
                            'on_demand_test_phones', 'on_demand_debits_url', 'debit_cron_secret')
                and is_public) then

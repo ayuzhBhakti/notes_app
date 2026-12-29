@@ -1,6 +1,6 @@
 # On-demand mandates, a weekly plan, and an 8-language app: plan
 
-Status: **built 2026-12-16 (both parts), reviewed, tested; NOT deployed, NOT pushed, NOT released, uncommitted.** Every migration, deploy and
+Status: **server LIVE but switched OFF since 2026-12-29 (migration applied, five functions deployed, `new_plan_percent` = `0`, cut-off blank); the app part has been live since 1.0.10+11. No weekly mandate exists yet.** Every migration, deploy and
 `app_config` change needs the owner's go-ahead (AGENT_CONTEXT rule 17b).
 
 Owner's requests (2026-12-16):
@@ -54,8 +54,10 @@ On-demand by itself does not raise conversion. Clean Wire measured 16.1 % on on-
 
 - **Account created before `new_plan_users_since`** (blank means everyone is "existing"): today's
   checkout, PERIODIC monthly ₹299, unchanged.
-- **Account created after it:** an ON_DEMAND mandate. Monthly or weekly from `plan_period`, the
-  period's price, and the ladder when it is on.
+- **Account created after it, inside `new_plan_percent`:** an ON_DEMAND mandate. Monthly or weekly
+  from `plan_period`, the period's price, and the ladder when it is on.
+- **Account created after it, outside `new_plan_percent`:** today's checkout, unchanged (the split,
+  2026-12-29).
 - **Phones in `on_demand_test_phones`:** on-demand with a daily test cycle, whatever the cut-off.
 - **Existing mandates are never touched.** A Cashfree mandate cannot change type.
 - **A mandate keeps its period and price for life** (`on_demand_mandates`). Changing a row affects
@@ -66,6 +68,7 @@ On-demand by itself does not raise conversion. Clean Wire measured 16.1 % on on-
 | Row | Meaning |
 |---|---|
 | `new_plan_users_since` | The cut-off time; set on switch-on day. Blank: no one is new. |
+| `new_plan_percent` | How many in 100 of the accounts made since the cut-off get the new plan (0 to 100). Seeded `0`; blank or unreadable is also 0. The account's bucket (0 to 99) is the last 8 hex digits of its id modulo 100, so its plan does not flip and raising the number only adds users. Test phones ignore it. |
 | `plan_period` (public) | `month` or `week`: the one plan the paywall shows to new users. Also a `webview_sources` column, for one ad source. |
 | `monthly_amount`, `weekly_amount` (public) | Monthly seeded blank: it then follows `cashfree_recurring_amount` (₹299) with its per-source override. Weekly ₹499. |
 | `cashfree_trial_amount` (public) | ₹3, as today. |
@@ -180,7 +183,7 @@ Each step leaves production as it is until a switch is turned on.
 - Checkout guard:
   - With `shown_period`, a period or amount that differs from the server's plan (legacy included) answers 409 `plan_changed` and creates nothing.
   - Without it, today's PERIODIC path runs unchanged.
-- `verify-cashfree-subscription` now refuses a mandate that is not the caller's (403 `not_owner`). This hole predated this work.
+- `verify-cashfree-subscription` refuses an on-demand mandate that is not the caller's (403 `not_owner`). For a PERIODIC one it only logs `not_callers_mandate` with `refused: false` (since 2026-12-29, so nothing changed for monthly users). That hole predated this work and is still open for monthly: once the logs show no real payer would be stopped, refuse those too.
 - Ladder bounds:
   - A decline more than 24 h old is never retried (`stale_decline`).
   - A month ladder stops after steps × gap + 2 days; a week after 7 days.
@@ -213,4 +216,17 @@ Each step leaves production as it is until a switch is turned on.
 4. Set `debit_cron_secret` (random), then `on_demand_debits_url`.
 5. Test-phone cycle, monthly then weekly (real money).
 6. Native-speaker check of the translations; release the app (1.0.11).
-7. Ladder rows, then `new_plan_users_since`.
+7. Ladder rows, then `new_plan_percent` and `new_plan_users_since`.
+
+**A 20 % weekly test (owner's request, 2026-12-29; steps 2 and 3 above are done, everything is off)**
+- The released app 1.0.10 already asks `my_plan` and shows a week, so no release is needed.
+- Rows: `plan_period` = `week`, `weekly_amount` = `499`, `new_plan_percent` = `5` then `20`,
+  `new_plan_users_since` = the start time. The other 80 % keep the PERIODIC month.
+- Until the start, those rows reach only `on_demand_test_phones`, so the owner's test can use a small
+  `weekly_amount`; set it back to `499` before the start.
+- When the percent goes up, a user in the added share who has seen the month but not paid sees the
+  week next time. Count such users apart when comparing the groups.
+- To stop: `new_plan_percent` = `0`. Approved weekly mandates keep being debited, so the minute job
+  must stay on.
+- Compare the groups by money collected per paywall visitor, over about 4 weeks, from the same
+  bucket rule: `public.plan_bucket(user_id) < 20`.

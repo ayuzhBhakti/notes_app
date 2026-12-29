@@ -1,7 +1,8 @@
 // Meta (Facebook) Conversions API for App Events: the server-side Subscribe event, sent once per
 // user, for their first successful monthly debit (owner's decision, 2026-12-16; it was a Purchase
 // on every monthly debit before). The debit happens while the app is closed, so the client SDK can
-// never log it. Its value is what Cashfree charged, since the price is set in the backend.
+// never log it. Its value is what Cashfree charged, since the price is set in the backend. A first
+// payment under app_config meta_subscribe_min_amount is not sent (owner's decision, 2026-12-29).
 // The trial is still logged client-side, as Meta's StartTrial event (AnalyticsChannel.kt): a
 // trial is never sent here too, so it is never counted twice.
 //
@@ -25,6 +26,11 @@ export interface MetaSubscribeEventInput {
   /** The Cashfree payment id: de-duplicates against a repeated webhook delivery. */
   eventId: string;
   eventTime?: number;
+}
+
+export interface MetaSubscribeReport extends MetaSubscribeEventInput {
+  /** ResolvedAppConfig.metaSubscribeMinAmount. Null: no minimum. */
+  minAmount: number | null;
 }
 
 type FetchLike = (url: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -99,13 +105,21 @@ export async function sendMetaSubscribeEvent(
   }
 }
 
-/** Sends the Subscribe event and logs the outcome. Never throws. */
+/**
+ * Sends the Subscribe event and logs the outcome. Never throws. A first payment under the minimum
+ * sends nothing, and the user never becomes a Subscribe: their next payment is a renewal
+ * (isFirstMonthlyPayment), whatever it charges.
+ */
 export async function trackMetaSubscribe(
   fn: string,
-  input: MetaSubscribeEventInput,
+  input: MetaSubscribeReport,
   fetchImpl: FetchLike = fetch,
 ): Promise<void> {
   if (!input.accessToken || !input.datasetId) return;
+  if (input.minAmount !== null && !(input.amount >= input.minAmount)) {
+    logPayment(fn, "meta_capi", { eventId: input.eventId, sent: false, reason: "below_minimum" });
+    return;
+  }
   try {
     const sent = await sendMetaSubscribeEvent(input, fetchImpl);
     logPayment(fn, "meta_capi", { eventId: input.eventId, sent }, sent ? "info" : "warn");

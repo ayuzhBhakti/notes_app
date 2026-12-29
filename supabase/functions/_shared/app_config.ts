@@ -30,6 +30,12 @@ export interface ResolvedAppConfig {
   /** The Meta dataset id the app is linked to in Events Manager (private row meta_capi_dataset_id). */
   metaCapiDatasetId: string;
   /**
+   * The least a user's first paid period must have charged to be a Meta Subscribe (private row
+   * meta_subscribe_min_amount; CashAlert's rule, D-78). Null, when blank or unreadable: no minimum.
+   * It must follow the price: a plan priced below it sends no Subscribe at all.
+   */
+  metaSubscribeMinAmount: number | null;
+  /**
    * Whether a phone is a login test number (private row phone_login_test_phones: the store-review
    * account). Such a number has a real session and a code that is no secret, so it is never
    * allowed to start a payment.
@@ -60,6 +66,11 @@ function pickNumber(value: string, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function pickAmountOrNull(value: string): number | null {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 export async function loadConfigMap(
@@ -212,6 +223,7 @@ export function resolveAppConfig(map: AppConfigMap): ResolvedAppConfig {
     mixpanelToken: resolve(map, "mixpanel_token"),
     metaCapiAccessToken: resolve(map, "meta_capi_access_token"),
     metaCapiDatasetId: resolve(map, "meta_capi_dataset_id"),
+    metaSubscribeMinAmount: pickAmountOrNull(resolve(map, "meta_subscribe_min_amount")),
     isLoginTestPhone: (phone) => isTestPhone((key) => getConfigValue(map, key), phone),
   };
 }

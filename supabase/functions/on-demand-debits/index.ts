@@ -343,6 +343,7 @@ function paidEvents(ctx: RunContext, row: DebitRow, profile: ProfileRow | null, 
           amount,
           currency: "INR",
           eventId: row.payment_id,
+          minAmount: ctx.config.metaSubscribeMinAmount,
         });
       };
       // In parallel so a run waits at most one 3 s timeout; neither call ever throws.

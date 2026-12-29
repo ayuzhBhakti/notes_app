@@ -137,6 +137,7 @@ Deno.serve(async (req) => {
         sourcePeriod: await loadSourcePeriod(serviceClient, installSource),
         createdAt: profile?.created_at ?? user.created_at ?? null,
         phone: profile?.phone ?? user.phone ?? null,
+        userId: user.id,
       });
       logPayment(FN, "plan_resolved", {
         userId: user.id,

@@ -2,6 +2,7 @@
 // Run with: deno test --allow-net supabase/functions/_shared/meta_capi.test.ts
 
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { resolveAppConfig } from "./app_config.ts";
 import {
   isFirstMonthlyPayment,
   sendMetaSubscribeEvent,
@@ -16,6 +17,7 @@ const baseInput = {
   currency: "INR",
   eventId: "pay_123",
   eventTime: 1761900000,
+  minAmount: null,
 };
 
 Deno.test("sendMetaSubscribeEvent posts the Subscribe event and reports success", async () => {
@@ -153,4 +155,39 @@ Deno.test("isFirstMonthlyPayment is null, so nothing is sent, when the read fail
     await isFirstMonthlyPayment(fakePayments(new Error("offline")).client, "u", "p"),
     null,
   );
+});
+
+/** How many events trackMetaSubscribe sent for a first payment of [amount] under [minAmount]. */
+async function sentFor(amount: number, minAmount: number | null): Promise<number> {
+  let calls = 0;
+  await trackMetaSubscribe("test", { ...baseInput, amount, minAmount }, () => {
+    calls++;
+    return Promise.resolve(new Response(JSON.stringify({ events_received: 1 }), { status: 200 }));
+  });
+  return calls;
+}
+
+Deno.test("minimum 499: only a first payment of 499 or more is a Subscribe", async () => {
+  for (const amount of [1, 2, 11, 99, 199, 299, 498.99]) assertEquals(await sentFor(amount, 499), 0);
+  for (const amount of [499, 499.0, 599]) assertEquals(await sentFor(amount, 499), 1);
+});
+
+Deno.test("no minimum: every first payment is a Subscribe, as before", async () => {
+  for (const amount of [1, 299, 499]) assertEquals(await sentFor(amount, null), 1);
+});
+
+Deno.test("an unreadable amount is not a Subscribe when there is a minimum", async () => {
+  assertEquals(await sentFor(Number.NaN, 499), 0);
+});
+
+Deno.test("meta_subscribe_min_amount: a positive number, else no minimum", () => {
+  const minimum = (value?: string) =>
+    resolveAppConfig({
+      cashfree_app_id: "id",
+      cashfree_secret_key: "test-only",
+      ...(value === undefined ? {} : { meta_subscribe_min_amount: value }),
+    }).metaSubscribeMinAmount;
+  assertEquals(minimum("499"), 499);
+  assertEquals(minimum(" 499.00 "), 499);
+  for (const none of [undefined, "", "0", "-5", "abc", "₹499"]) assertEquals(minimum(none), null);
 });

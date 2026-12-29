@@ -4,9 +4,11 @@
 // step, rule for rule (supabase/tests/my_plan.sql runs the same cases against the SQL).
 //
 // - legacy: today's PERIODIC monthly mandate at cashfree_recurring_amount. Every account created
-//   before app_config.new_plan_users_since (blank: every account), for good (owner's D-3).
+//   before app_config.new_plan_users_since (blank: every account), for good (owner's D-3), and
+//   every newer account outside app_config.new_plan_percent.
 // - on_demand: an ON_DEMAND mandate on-demand-debits drives. Accounts created at or after the
-//   cut-off, and phones in on_demand_test_phones whatever their age. The period is the install
+//   cut-off whose bucket (from the account id, so it never changes) is below new_plan_percent, and
+//   phones in on_demand_test_phones whatever their age or bucket. The period is the install
 //   source's webview_sources.plan_period, else app_config.plan_period; the price is monthly_amount
 //   or weekly_amount. A week with no usable weekly_amount is offered as a month: never an unpriced
 //   week.
@@ -35,6 +37,10 @@ export const DEFAULT_RECURRING_AMOUNT = 299;
 const AMOUNT_PATTERN = /^[0-9]+(\.[0-9]+)?$/;
 /** The cut-off: an ISO date, optional time, optional zone (none = UTC). The SQL uses the same. */
 const CUTOFF_PATTERN = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?(Z|[+-]\d{2}(:?\d{2})?)?$/;
+const PERCENT_PATTERN = /^[0-9]{1,3}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Accounts are split into this many buckets, so one bucket is one percent. */
+const BUCKETS = 100;
 /** How close a shown amount must be to the server's (float noise from JSON). */
 const AMOUNT_TOLERANCE = 0.005;
 
@@ -70,6 +76,26 @@ export function parseCutoff(value: string | null | undefined): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
+/**
+ * new_plan_percent: how many in 100 of the accounts made since the cut-off get the new plan. Blank
+ * or anything but a whole number from 0 to 100 is 0: a typo must never put everyone on it.
+ */
+export function parsePercent(value: string | null | undefined): number {
+  const trimmed = (value ?? "").trim();
+  if (!PERCENT_PATTERN.test(trimmed)) return 0;
+  const percent = Number(trimmed);
+  return percent <= BUCKETS ? percent : 0;
+}
+
+/**
+ * The account's bucket, 0 to 99, from the last 8 hex digits of its id: the same on every request,
+ * so a user always sees the same plan, and raising the percent only adds users. Null for no id.
+ */
+export function planBucket(userId: string | null | undefined): number | null {
+  const id = (userId ?? "").trim();
+  return UUID_PATTERN.test(id) ? parseInt(id.slice(-8), 16) % BUCKETS : null;
+}
+
 export interface PlanInput {
   /** app_config rows, with the install source's pricing columns overlaid. */
   config: ConfigReader;
@@ -79,6 +105,8 @@ export interface PlanInput {
   createdAt: string | null | undefined;
   /** profiles.phone, else the account's phone. */
   phone: string | null | undefined;
+  /** The account id: decides its bucket for new_plan_percent. */
+  userId: string | null | undefined;
 }
 
 export function isNewPlanUser(input: PlanInput): boolean {
@@ -86,7 +114,9 @@ export function isNewPlanUser(input: PlanInput): boolean {
   const cutoff = parseCutoff(input.config("new_plan_users_since"));
   if (cutoff === null) return false;
   const created = input.createdAt ? Date.parse(input.createdAt) : NaN;
-  return Number.isFinite(created) && created >= cutoff;
+  if (!Number.isFinite(created) || created < cutoff) return false;
+  const bucket = planBucket(input.userId);
+  return bucket !== null && bucket < parsePercent(input.config("new_plan_percent"));
 }
 
 export function resolveUserPlan(input: PlanInput): UserPlan {

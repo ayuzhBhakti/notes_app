@@ -15,6 +15,74 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-29 — Meta Subscribe only for a first payment of ₹499 or more
+
+**Request:** bring CashAlert's rule (T-167, D-78) to Ghar AI, deploy it and set the minimum to 499.
+**Changes:** private row `meta_subscribe_min_amount` = `499` (migration `20261229120000`, applied and recorded); `metaSubscribeMinAmount` in `_shared/app_config.ts`; the gate in `trackMetaSubscribe` (`_shared/meta_capi.ts`), used by `cashfree-webhook`, `verify-cashfree-subscription` and `on-demand-debits`, all redeployed.
+**Why:** a first payment on an old ₹299 mandate, or a cheaper retry later, would teach Meta to look for low payers. A smaller first payment never becomes a Subscribe later. The value sent stays what was charged.
+**Verified:** 294 Deno tests (4 new), `deno check`; the live code compared with the repository before the deploy differed only in this rule. After the deploy a real ₹1 trial was recorded at 08:08:06 UTC with 24 h of access. Not seen: a first ₹499 payment through the new code, or the event in Meta's Events Manager.
+**Rollback:** blank the row (no deploy), or `../notes_app_live_functions_2026-12-29_before_meta_min.tar.gz`.
+**Docs:** 10-analytics, AGENT_CONTEXT, TASK_LOG.
+
+## 2026-12-29 — Weekly plan: real-money test switched on for one phone
+
+**Request:** set up the test on the owner's test number (ends 0026).
+**Changes (live settings only):** `on_demand_test_phones` = that number, `plan_period` = `week`, `weekly_amount` = `2` (test price), `on_demand_debits_url` set, `debit_cron_secret` made inside the database and never shown. `new_plan_percent` stays `0` and `new_plan_users_since` blank, so no other user is reachable.
+**Verified:** `my_plan` gives the test number a week at ₹2 after ₹1, and 500 recent users today's monthly plan; the minute job gets 200 from `on-demand-debits`.
+**Before any switch-on:** set `weekly_amount` back to `499` and blank `on_demand_test_phones`. Keep the URL and secret: without them no weekly mandate is ever debited.
+**Seen 2026-12-29 (IST):** ₹1 trial paid 12:41 on the Play build with a week mandate at ₹2, access 24 h + 6 h; Cashfree accepted the pre-debit notice at 12:47:00, debit due 30 Dec 12:52.
+**Still to see:** the ₹2 debit, a second one a day later, and that cancelling stops it.
+**Docs:** TASK_LOG, AGENT_CONTEXT.
+
+## 2026-12-29 — Weekly plan's server side deployed, switched off
+
+**Request:** deploy it with the weekly plan switched off, and nothing else changing in production.
+**Changes:** migration `20261216120000` applied in one transaction and recorded; `on-demand-debits` v1, `admin-source-config` v5, `cashfree-webhook` v10, `create-cashfree-subscription` v8, `verify-cashfree-subscription` v7 deployed. Before deploying, the live code was downloaded and compared with the repository, formatting removed: the only change that would reach monthly users was verify's new 403 `not_owner`, so for a PERIODIC mandate it now only logs `not_callers_mandate`.
+**Verified:** 54 existing settings and all `webview_sources` rows have the same fingerprint before and after; `my_plan` gave 500 recent users today's plan (₹1, then ₹499 a month); functions keep their `verify_jwt`; unauthenticated calls are refused; the minute job sends nothing. Real payments after the deploy: a ₹1 trial recorded by the new webhook at 06:53:09 UTC, and at 07:02:45 one whose checkout was also created by the new code, both with trial status and 24 h of access; no weekly mandate. (No trial succeeded for 9.6 minutes in between; gaps of 8 to 12 minutes also happened on the days before.)
+**Rollback:** redeploy from `../notes_app_live_functions_2026-12-29.tar.gz` (create and verify with JWT checking, webhook and admin with `--no-verify-jwt`); `select cron.unschedule('ghar-ai-on-demand-debits')`. The tables can stay.
+**Docs:** ON_DEMAND_AND_WEEKLY_PLAN, AGENT_CONTEXT, TASK_LOG.
+
+## 2026-12-29 — Percentage split for the weekly plan (code only)
+
+**Request:** put 20 % of users on a ₹499 weekly plan without an app release; start with the split, in code only.
+**Changes:** new private row `new_plan_percent` (seeded `0`), added to the unpushed migration `20261216120000` with `plan_percent` and `plan_bucket`, and used by `my_plan`; its twin `parsePercent`/`planBucket` in `_shared/plan_scheme.ts`; `create-cashfree-subscription` passes the user id. Tests in `plan_scheme.test.ts` and `supabase/tests/my_plan.sql`.
+**Why:** a gate on "is this a new-plan user" keeps the cut-off, test phones, source overrides and prices as they were. Blank or a typo means 0, so a mistake never puts everyone on the week.
+**Verified:** 290 Deno tests, `deno check` on every function, 30 admin preview tests, `flutter analyze`, 491 Flutter tests. All migrations applied in production's order to a throwaway local Supabase Postgres; `my_plan.sql` silent, and it fails when the bucket is broken on purpose. SQL and TypeScript gave the same bucket for 50,000 random ids (19.98 % under 20).
+**Not done:** nothing pushed, deployed, switched on or committed. No real weekly payment made.
+**Docs:** ON_DEMAND_AND_WEEKLY_PLAN, 09-deep-link-onboarding, AGENT_CONTEXT, TASK_LOG.
+
+## 2026-12-29 — Trial price set to ₹1 for all users (backend only)
+
+**Request:** change the trial from ₹3 to ₹1 for all users without an app release.
+**Changes:** live `app_config.cashfree_trial_amount` `3` → `1` at 06:31 UTC (owner's go-ahead). No code, deploy, migration or release. That one row drives the amount Cashfree authorises (`create-cashfree-subscription`), the paywall price in every released app version, trial classification (Cashfree marks the authorisation `AUTH`, so a ₹3 checkout already open stays a trial) and Meta StartTrial's value. Source rows `reelo`/`cleanwire` inherit it; `buddhiai` was already `1`.
+**Verified:** the first ₹1 trial on this Cashfree account succeeded at 06:33 UTC; four ₹1 trials succeeded in the first three minutes, each profile `trial` with 24 h access.
+**Not done:** the Play listing (`store/play/en|hi/full_description.txt`) and `website/` refund, cancellation and shipping pages still say ₹3 (the cancellation page also still says ₹299). Rollback: set the row back to `3`.
+**Docs:** TASK_LOG, AGENT_CONTEXT.
+
+## 2026-12-21 — Tracker tab checked after relinkFormulas
+
+**Request:** "done, ran relinkFormulas, check the tracker tab".
+**Verified:** through the sheet's gviz CSV, `GA_Daily_Marketing_Tracker` lists 15–20 Dec newest first with the BE tab's numbers (sign-ups, trials, S1, percentages, revenue). Raw Data GA's Meta T2S / Google T2S compute. There are no error cells in the three GA tabs, and CA / CW / RL are identical to the first read. Not checkable yet: BE G (spend lookup) and CAC / CPL / ROAS, because no spend is typed.
+**Docs updated:** MARKETING_TRACKER.md, TASK_LOG, AGENT_CONTEXT.
+**Follow-ups:** after the first spend is typed in Raw Data GA, check BE G and the tracker's CAC / CPL / ROAS.
+
+## 2026-12-21 — Marketing tracker connected; tracker-tab formula fix
+
+**Request:** the owner gave the web app URL and secret: "set the secret and complete the remaining work".
+**Changes:** live `app_config.marketing_tracker_url` and `marketing_tracker_secret` set (private; URL matches the Apps Script allowlist; written from a temporary SQL file, not echoed). History sent with `push_marketing_tracker(2026-12-15, yesterday)`. `ghar_tracker_receiver.gs`: `setupTabs` now inserts all three tabs before writing formulas; new `relinkFormulas` re-enters only the GA tabs' formula cells. Three new receiver tests (16 total).
+**Verified:** reply `200 {"ok":true,"appended":6,...}`. The sheet export, compared day by day with `marketing_tracker_rows`, matches on BE A:F and N, both percentages, and Raw Data GA E:H; Revenue = 0.82 × N; no error cells. CA / CW / RL tabs identical to the first read (md5 of A1:Z1000). Found: `GA_Daily_Marketing_Tracker` empty (also via the gviz CSV), with a formula identical to RL's. Cause: written before `BE_data_GA_Daily` existed. 16 node tests pass; the old build order fails the new ordering test.
+**Docs updated:** MARKETING_TRACKER.md (status, setup note, test count), TASK_LOG, AGENT_CONTEXT.
+**Follow-ups:** owner: paste the updated script, run `relinkFormulas`, deploy a new version. Then re-check the tracker tab and, once a spend is typed, BE column G.
+
+## 2026-12-21 — Ghar AI tabs for the daily marketing tracker
+
+**Request:** create the same report as the existing tabs of "CashAlert: Daily Marketing Tracker" for Ghar AI, in new tabs, without changing the existing ones; analyse and plan first. Owner then: "yes go ahead, start from 15 Dec we'll do in same way as we already done in cashalert app" (also the go-ahead to switch on `pg_cron` and `pg_net`).
+**Analysis:** the sheet (read through its public export) has three tabs per app (CA, CW, RL): a newest-first tracker of formulas, a backend tab whose A:F and N come from the app's database, and a raw tab with hand-typed spend. Reelo's port (`Video Editor-login/docs/marketing-tracker.md`) holds the definitions; CashAlert's raw-data receiver adds Meta / Google trials and subs. Ghar AI's `profiles` and `subscription_payments` have the same columns, and `profiles.install_source` already holds meta / google_ads.
+**Changes:** migration `supabase/migrations/20261221120000_marketing_tracker.sql` (`marketing_tracker_rows` with the Meta / Google split and `phone_login_test_phones` excluded; `push_marketing_tracker`, floor 2026-12-15, Apps Script URL allowlist; private rows `marketing_tracker_url`/`_secret`; job `ghar-marketing-tracker` 09:10 IST); test `supabase/tests/marketing_tracker.sql`; receiver `supabase/reports/ghar_tracker_receiver.gs` (writes only `BE_data_GA_Daily` A:F,N and `Raw Data GA` A,E:H; `setupTabs` builds the three tabs from RL's / CA's layout because the Sheets connector was disconnected) and `ghar_tracker_receiver.test.mjs`.
+**Verified:** migration + test in a rolled-back transaction on production: passed, and a deliberately wrong expectation failed; afterwards neither extension existed. Applied alone in one transaction; `migration repair` could not connect (direct DB connection times out), so the history row was inserted with `db query`. On production after applying: the test passes; pg_cron 1.6.4, pg_net 0.20.4; job active at `40 3 * * *`; both rows private and blank; `push_marketing_tracker()` returns null; anon/authenticated cannot execute either function. Receiver: 13 node tests pass; moving the raw columns by one fails 6. Rows for 15–20 Dec equal an independent dry-run query. The sheet was not written (no access).
+**Docs updated:** new `docs/MARKETING_TRACKER.md`; `docs/README.md` (index and update table), `docs/09-deep-link-onboarding.md` (the two `app_config` rows), TASK_LOG, AGENT_CONTEXT.
+**Follow-ups:** owner: create and deploy the Apps Script, run `setupTabs` and `setup`, fill both rows, send the history (MARKETING_TRACKER.md, Setup). Then check the sheet against `marketing_tracker_rows`. Type Meta / Google spend into `Raw Data GA`.
+
 ## 2026-12-18 — All work committed
 
 **Request:** "commit all the changes".

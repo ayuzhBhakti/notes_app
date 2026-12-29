@@ -209,6 +209,7 @@ Deno.serve(async (req) => {
             amount,
             currency: "INR",
             eventId: paymentId,
+            minAmount: config.metaSubscribeMinAmount,
           });
         }
       }

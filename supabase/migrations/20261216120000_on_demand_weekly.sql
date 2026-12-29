@@ -18,7 +18,9 @@
 --   2. debit_cron_secret = a long random string, then on_demand_debits_url =
 --      https://<project-ref>.supabase.co/functions/v1/on-demand-debits;
 --   3. a test phone in on_demand_test_phones, its test cycle (₹3, then a daily debit);
---   4. new_plan_users_since = the switch-on time (ISO, e.g. 2026-12-20T00:00:00+05:30).
+--   4. new_plan_percent = how many in 100 of the new accounts get the new plan (seeded 0: nobody),
+--      then new_plan_users_since = the switch-on time (ISO, e.g. 2026-12-20T00:00:00+05:30).
+--      Back to 0 stops new on-demand mandates; approved ones keep being debited.
 -- Blanking on_demand_debits_url or debit_cron_secret later stops every on-demand renewal: Cashfree
 -- never debits an ON_DEMAND mandate by itself.
 --
@@ -236,8 +238,11 @@ COMMENT ON COLUMN public.webview_sources.plan_period IS
 -- ---------------------------------------------------------------------------
 
 INSERT INTO public.app_config (key, value, is_public) VALUES
-  -- The cut-off: accounts created at or after it get the on-demand plan. Blank: nobody.
+  -- The cut-off: accounts created at or after it can get the on-demand plan. Blank: nobody.
   ('new_plan_users_since', '', false),
+  -- How many in 100 of those accounts do (0 to 100); the rest keep today's PERIODIC month. Blank or
+  -- unreadable: nobody. An account's bucket comes from its id, so its plan does not flip.
+  ('new_plan_percent', '0', false),
   -- The one plan the paywall shows new users: month or week.
   ('plan_period', 'month', true),
   -- Blank: an on-demand month costs cashfree_recurring_amount, with its per-source override, so
@@ -299,6 +304,31 @@ EXCEPTION WHEN others THEN
 END;
 $$;
 
+-- new_plan_percent as a number: a whole number from 0 to 100; anything else is 0, so a typo never
+-- puts everyone on the new plan. Twin of parsePercent.
+CREATE OR REPLACE FUNCTION public.plan_percent(p_value text)
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT CASE
+    WHEN trim(coalesce(p_value, '')) ~ '^[0-9]{1,3}$' THEN
+      CASE WHEN trim(p_value)::integer <= 100 THEN trim(p_value)::integer ELSE 0 END
+    ELSE 0
+  END;
+$$;
+
+-- An account's bucket, 0 to 99, from the last 8 hex digits of its id. Twin of planBucket.
+CREATE OR REPLACE FUNCTION public.plan_bucket(p_user uuid)
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+SET search_path = ''
+AS $$
+  SELECT (('x' || right(p_user::text, 8))::bit(32)::bigint % 100)::integer;
+$$;
+
 CREATE OR REPLACE FUNCTION public.my_plan(p_install_source text DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -353,7 +383,7 @@ BEGIN
     plan_amount_or_null(coalesce(v_src_recurring, (SELECT value FROM app_config WHERE key = 'cashfree_recurring_amount'))),
     299);
 
-  -- New: a test phone, or an account made at or after the cut-off.
+  -- New: a test phone, or an account made at or after the cut-off, in the share that gets the plan.
   v_digits := regexp_replace(coalesce(v_phone, ''), '\D', '', 'g');
   IF length(v_digits) >= 10 AND EXISTS (
     SELECT 1
@@ -364,7 +394,8 @@ BEGIN
     v_is_new := true;
   ELSE
     v_cutoff := plan_cutoff_or_null((SELECT value FROM app_config WHERE key = 'new_plan_users_since'));
-    v_is_new := v_cutoff IS NOT NULL AND v_created IS NOT NULL AND v_created >= v_cutoff;
+    v_is_new := v_cutoff IS NOT NULL AND v_created IS NOT NULL AND v_created >= v_cutoff
+      AND plan_bucket(v_uid) < plan_percent((SELECT value FROM app_config WHERE key = 'new_plan_percent'));
   END IF;
 
   IF NOT v_is_new THEN
@@ -395,8 +426,12 @@ COMMENT ON FUNCTION public.my_plan(text) IS
 
 REVOKE ALL ON FUNCTION public.plan_amount_or_null(text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.plan_cutoff_or_null(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.plan_percent(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.plan_bucket(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.plan_amount_or_null(text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.plan_cutoff_or_null(text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.plan_percent(text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.plan_bucket(uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.my_plan(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.my_plan(text) TO authenticated, service_role;
 
