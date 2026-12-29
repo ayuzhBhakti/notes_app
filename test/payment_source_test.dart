@@ -21,6 +21,7 @@ class _RecordingBackend implements EvosBackend {
   Future<SubscriptionSession> createSubscription(
     String? installSource, {
     PlanShown? shown,
+    String? gatewayChoiceFor,
   }) async {
     createCalled = true;
     passedSource = installSource;
@@ -34,7 +35,8 @@ class _RecordingBackend implements EvosBackend {
   }
 
   @override
-  Future<bool> verifySubscription(String subscriptionId) async => true;
+  Future<MandateState> verifySubscription(String subscriptionId) async =>
+      MandateState.confirmed;
 
   @override
   Future<Map<String, String>> fetchUpdateConfig() async =>
@@ -88,6 +90,12 @@ class _FakePlatform implements PaymentsPlatform {
     required String subscriptionId,
     required String sessionId,
     required String environment,
+    required String upiPackage,
+  }) async {}
+
+  @override
+  Future<void> openMandateLink({
+    required String link,
     required String upiPackage,
   }) async {}
 

@@ -7,6 +7,16 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   ACCESS_GRACE_MS,
+  boundedSetting,
+  failedDebitHandling,
+  isDebitStuck,
+  isGatewaySkippedDebit,
+  PENDING_HOLD_MAX_MS,
+  PENDING_HOLD_STEP_MS,
+  pendingDebitAccessEnd,
+  SELF_DEBIT_STUCK_MS,
+  selfDebitNoticeId,
+  STUCK_AFTER_MS,
   accessEndsAt,
   attemptOutcome,
   checkoutCadence,
@@ -343,4 +353,65 @@ Deno.test("findOnDemandMandate reads period, cadence and amount; null for PERIOD
     threw = true;
   }
   assertEquals(threw, true);
+});
+
+// --- A gateway that debits by itself (PhonePe), ported from CashAlert ------------------------------
+
+const HOUR = 60 * 60 * 1000;
+
+Deno.test("selfDebitNoticeId: one id per notice, with no date, so a repeat run cannot send a second", () => {
+  assertEquals(selfDebitNoticeId("pp_1_d1", 0), "pp_1_d1_n1");
+  assertEquals(selfDebitNoticeId("pp_1_d1", 1), "pp_1_d1_n2");
+});
+
+Deno.test("access is held two hours at a time while a debit is under way, never past a day after it was asked for", () => {
+  const executed = "2026-12-30T10:00:00.000Z";
+  const now = new Date("2026-12-30T12:00:00Z");
+  assertEquals(
+    pendingDebitAccessEnd("2026-12-30T12:30:00Z", executed, now),
+    new Date(now.getTime() + PENDING_HOLD_STEP_MS).toISOString(),
+  );
+  // Capped: at 23 h after the debit, only the last hour is left.
+  const late = new Date(Date.parse(executed) + 23 * HOUR);
+  assertEquals(
+    pendingDebitAccessEnd(new Date(late.getTime() + 60_000).toISOString(), executed, late),
+    new Date(Date.parse(executed) + PENDING_HOLD_MAX_MS).toISOString(),
+  );
+  // Never brings back an access that has ended, never shortens one, never guesses.
+  assertEquals(pendingDebitAccessEnd("2026-12-30T11:59:00Z", executed, now), null);
+  assertEquals(pendingDebitAccessEnd("2027-01-05T00:00:00Z", executed, now), null);
+  assertEquals(pendingDebitAccessEnd(null, executed, now), null);
+  assertEquals(pendingDebitAccessEnd("2026-12-30T12:30:00Z", null, now), null);
+});
+
+Deno.test("a failed debit: Cashfree's is a decline; PhonePe's depends on the mandate", () => {
+  assertEquals(failedDebitHandling(false, null), "decline");
+  assertEquals(failedDebitHandling(false, "end"), "decline");
+  assertEquals(failedDebitHandling(true, null), "check_again");
+  assertEquals(failedDebitHandling(true, "end"), "mandate_ended");
+  assertEquals(failedDebitHandling(true, "go"), "decline");
+  assertEquals(failedDebitHandling(true, "wait"), "decline");
+  // PhonePe never tried it (the user paused the mandate): not a decline, look again later.
+  assertEquals(failedDebitHandling(true, "wait", true), "check_again");
+  assertEquals(isGatewaySkippedDebit("SUBSCRIPTION_DEBIT_SKIPPED"), true);
+  assertEquals(isGatewaySkippedDebit("INSUFFICIENT_FUNDS"), false);
+  assertEquals(isGatewaySkippedDebit(null), false);
+});
+
+Deno.test("a debit is stuck after three days; a noticed one that PhonePe takes by itself after ten", () => {
+  const created = "2026-12-01T00:00:00Z";
+  const after = (ms: number) => new Date(Date.parse(created) + ms);
+  for (const status of ["planned", "notified", "executing"] as const) {
+    assertEquals(isDebitStuck(created, status, false, after(STUCK_AFTER_MS)), false, status);
+    assertEquals(isDebitStuck(created, status, false, after(STUCK_AFTER_MS + 1)), true, status);
+  }
+  assertEquals(isDebitStuck(created, "planned", true, after(STUCK_AFTER_MS + 1)), true);
+  assertEquals(isDebitStuck(created, "notified", true, after(STUCK_AFTER_MS + 1)), false);
+  assertEquals(isDebitStuck(created, "notified", true, after(SELF_DEBIT_STUCK_MS + 1)), true);
+});
+
+Deno.test("boundedSetting: whole numbers from 1 to the cap, else the default", () => {
+  assertEquals(boundedSetting("50", 20, 100), 50);
+  assertEquals(boundedSetting(" 8 ", 1, 8), 8);
+  for (const bad of ["", "0", "-1", "9", "2.5", "many"]) assertEquals(boundedSetting(bad, 1, 8), 1, bad);
 });

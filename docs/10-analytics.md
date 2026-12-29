@@ -150,9 +150,9 @@ None of these carry the mobile number or the sign-in code.
 | `Paywall Viewed` | The paywall opens | `language`: the app's language code |
 | `UPI App Selected` | A UPI app is chosen in the sheet that is not the one chosen last time. Since 2026-12-17 (later the same day) the sheet opens from the paywall's "Paying with" row; Pay Now pays with the app in the row without opening it. The first choice is reported even when it is the app the row already showed (the first installed); only a repeat of the last pick is not. Choosing never pays by itself | `upi_app`: the app's public name, such as `PhonePe` |
 | `Checkout Started` | "Pay Now" ("Try Now" before 2026-12-17) is tapped and a UPI app is used | `plan_id`, `upi_app`, `plan_period` (`month` or `week`: the plan the paywall showed), `language` |
-| `Subscription Succeeded` | The server confirmed the AutoPay mandate | `plan_id`, `amount`, `currency`, `simulated`, `plan_period` |
-| `Checkout Cancelled` | The person backed out of the UPI app | `plan_id` |
-| `Checkout Failed` | The payment failed, was still unconfirmed when the app stopped waiting, or could not be started | `plan_id`, `reason` |
+| `Subscription Succeeded` | The server confirmed the AutoPay mandate | `plan_id`, `amount`, `currency`, `simulated`, `plan_period`, `gateway` (since 1.0.11: `cashfree` or `phonepe`; absent in test mode) |
+| `Checkout Cancelled` | The person backed out of the UPI app | `plan_id`, `gateway` (since 1.0.11; absent when the server had not answered yet) |
+| `Checkout Failed` | The payment failed, was still unconfirmed when the app stopped waiting, or could not be started | `plan_id`, `reason` (`mandate_failed`: PhonePe's final refusal), `gateway` (as above) |
 
 - `plan_id` is the backend's `cashfree_plan_id`, or `monthly` when that row is blank.
 - `amount` is what was authorised today, the trial price (₹3 by default), not the monthly price. Later monthly debits happen on the server and are sent by the backend as `Payment Succeeded` ([Server events](#server-events)).
@@ -179,7 +179,9 @@ Sent by the edge functions in [supabase/functions/](../supabase/functions/) thro
 | `Debit Retry Failed` | A ladder try is declined | as above, plus `will_retry` |
 | `Debit Retry Ended` | The ladder stops for this period | as above, plus `reason`: `after_cycle_end` (past the week's 7 days, or past a month ladder's own span: steps × gap + 2 days), `stale_decline` (a decline settled more than 24 h before the ladder looked at it, so switching the ladder on never reaches back), and the ladder's other stop reasons |
 
-On-demand mandates (since 2026-12-16, built, not deployed; see [ON_DEMAND_AND_WEEKLY_PLAN.md](ON_DEMAND_AND_WEEKLY_PLAN.md)): `Payment Succeeded` and `Payment Failed` are also sent by `on-demand-debits` (`via`: `on_demand_debits`) and carry `plan_period` (`month`/`week`) and `cadence` (`regular`, or `test_daily` for a test phone), plus `retry_count` on a ladder try. A paid week is `plan_type` `monthly` ("a paid period"); split weeks from months by `plan_period`. Meta `Subscribe` goes on a user's first paid period, once, never for a test cadence.
+PhonePe (backend live but switched off since 2026-12-29; the `gateway` label on `on-demand-debits` events waits for its deploy; see [PHONEPE_PLAN.md](PHONEPE_PLAN.md)): `Payment Succeeded` and `Payment Failed` from `on-demand-debits` and the PhonePe functions carry `gateway` (`cashfree` or `phonepe`).
+
+On-demand mandates (since 2026-12-16; see [ON_DEMAND_AND_WEEKLY_PLAN.md](ON_DEMAND_AND_WEEKLY_PLAN.md)): `Payment Succeeded` and `Payment Failed` are also sent by `on-demand-debits` (`via`: `on_demand_debits`) and carry `plan_period` (`month`/`week`) and `cadence` (`regular`, or `test_daily` for a test phone), plus `retry_count` on a ladder try. A paid week is `plan_type` `monthly` ("a paid period"); split weeks from months by `plan_period`. Meta `Subscribe` goes on a user's first paid period, once, never for a test cadence.
 
 The trial appears twice for a user: `Subscription Succeeded` from the app (the moment the mandate is approved) and `Payment Succeeded` with `payment_type` `trial` from the server. Count one or the other.
 

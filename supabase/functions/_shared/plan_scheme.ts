@@ -1,6 +1,6 @@
 // The plan a user is offered: which mandate scheme, which period, which prices. One rule, used by
 // create-cashfree-subscription to decide what to open. Its SQL twin is public.my_plan (migration
-// 20261216120000_on_demand_weekly.sql), which the app calls to know what to show: keep the two in
+// 20261229181000_price_test.sql, first in 20261216120000), which the app calls to know what to show: keep the two in
 // step, rule for rule (supabase/tests/my_plan.sql runs the same cases against the SQL).
 //
 // - legacy: today's PERIODIC monthly mandate at cashfree_recurring_amount. Every account created
@@ -11,7 +11,8 @@
 //   phones in on_demand_test_phones whatever their age or bucket. The period is the install
 //   source's webview_sources.plan_period, else app_config.plan_period; the price is monthly_amount
 //   or weekly_amount. A week with no usable weekly_amount is offered as a month: never an unpriced
-//   week.
+//   week. A phone in price_test_phones pays price_test_amount instead, on this scheme only, so a
+//   real debit can be tried cheaply without changing anyone else's price (CashAlert's rows).
 //
 // Pure: the caller reads the rows (with the source's pricing already overlaid, as
 // applySourcePricing does) and passes a reader.
@@ -127,11 +128,14 @@ export function resolveUserPlan(input: PlanInput): UserPlan {
   }
   const wanted = asPeriod(input.sourcePeriod) ?? asPeriod(input.config("plan_period")) ?? "month";
   const weekly = parseAmount(input.config("weekly_amount"));
+  const testPrice = isOnDemandPhone(input.phone, parseTestPhones(input.config("price_test_phones")))
+    ? parseAmount(input.config("price_test_amount"))
+    : null;
   if (wanted === "week" && weekly !== null) {
-    return { scheme: "on_demand", period: "week", trial_amount: trial, recurring_amount: weekly };
+    return { scheme: "on_demand", period: "week", trial_amount: trial, recurring_amount: testPrice ?? weekly };
   }
   const monthly = parseAmount(input.config("monthly_amount")) ?? legacyRecurring;
-  return { scheme: "on_demand", period: "month", trial_amount: trial, recurring_amount: monthly };
+  return { scheme: "on_demand", period: "month", trial_amount: trial, recurring_amount: testPrice ?? monthly };
 }
 
 /** Whether the app showed this plan: same period, same recurring amount. */

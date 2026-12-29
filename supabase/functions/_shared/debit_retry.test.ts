@@ -404,3 +404,12 @@ Deno.test("a decline settled more than a day ago is never retried: turning the l
     { kind: "stop", reason: "stale_decline" },
   );
 });
+
+Deno.test("a low balance in PhonePe's words is retried like Cashfree's; a real refusal is not", () => {
+  for (const words of ["INSUFFICIENT_FUNDS", "INSUFFICIENT_BALANCE (Z9)", "TXN_AUTO_FAILED Z9", "Insufficient funds"]) {
+    assertEquals(isSoftDecline(words), true, words);
+  }
+  for (const words of ["MANDATE_REVOKED", "INVALID_MPIN (ZM)", "Z91", "XZ9X"]) {
+    assertEquals(isSoftDecline(words), false, words);
+  }
+});

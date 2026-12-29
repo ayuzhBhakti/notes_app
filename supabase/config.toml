@@ -33,3 +33,16 @@ verify_jwt = false
 # function checks app_config.debit_cron_secret in x-cron-secret itself.
 [functions.on-demand-debits]
 verify_jwt = false
+
+# PhonePe calls this with no user token: trusted only after its Authorization header (SHA-256 of the
+# username and password in app_config) is checked, and what happened is always read from its API.
+[functions.phonepe-webhook]
+verify_jwt = false
+
+# The database jobs (run_phonepe_webhook_retry, run_phonepe_sync) call these with no user token. Each
+# checks debit_cron_secret in x-cron-secret itself.
+[functions.phonepe-webhook-retry]
+verify_jwt = false
+
+[functions.sync-phonepe-mandates]
+verify_jwt = false

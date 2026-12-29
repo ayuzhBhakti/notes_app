@@ -326,3 +326,13 @@ Deno.test("login_otp_required: only the word false turns the SMS code off, as Re
     assertEquals(resolveConfig({ login_otp_required: value }).loginOtpRequired, true, value);
   }
 });
+
+Deno.test("gateway_checkout_enabled: only the word true lets the server pick, as RemoteConfig", () => {
+  for (const value of ["true", " TRUE ", "True"]) {
+    assertEquals(resolveConfig({ gateway_checkout_enabled: value }).gatewayCheckout, true, value);
+  }
+  for (const value of ["false", "", "yes", "1", "on"]) {
+    assertEquals(resolveConfig({ gateway_checkout_enabled: value }).gatewayCheckout, false, value);
+  }
+  assertEquals(resolveConfig({}).gatewayCheckout, false);
+});

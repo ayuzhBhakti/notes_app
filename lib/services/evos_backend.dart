@@ -19,24 +19,99 @@ import 'phone_login.dart';
 export 'backend_failure.dart';
 export 'phone_login.dart' show SignInResult;
 
-/// What the server hands back for one Cashfree mandate. The session id is
-/// single-use and is all the Cashfree SDK needs: the Cashfree id and secret
-/// never leave the server.
+/// Who holds one mandate. [code] is the server's word for it, and what
+/// analytics are told.
+enum MandateGateway {
+  cashfree('cashfree'),
+  phonepe('phonepe');
+
+  const MandateGateway(this.code);
+
+  final String code;
+
+  /// The server names PhonePe's mandates `pp_...` (the same as CashAlert).
+  static MandateGateway of(String subscriptionId) =>
+      subscriptionId.startsWith('pp_') ? phonepe : cashfree;
+}
+
+/// What the server says about a mandate the user was asked to approve.
+enum MandateState {
+  confirmed,
+
+  /// Final: declined, refused by the bank, or the link is dead. Only said of
+  /// a PhonePe mandate; Cashfree tells the app of a refusal by its callback.
+  failed,
+
+  /// Not answered yet, or the server could not be asked.
+  pending,
+}
+
+/// What the server hands back for one new mandate: for Cashfree a single-use
+/// session id, which is all its SDK needs; for PhonePe the `upi://` link to
+/// open in the UPI app. The gateways' ids and secrets never leave the server.
 class SubscriptionSession {
   const SubscriptionSession({
     required this.subscriptionId,
-    required this.sessionId,
+    required String this.sessionId,
     required this.environment,
     required this.authorizationAmount,
-  });
+  }) : intentUrl = null;
+
+  const SubscriptionSession.phonepe({
+    required this.subscriptionId,
+    required String this.intentUrl,
+    required this.environment,
+    required this.authorizationAmount,
+  }) : sessionId = null;
 
   final String subscriptionId;
-  final String sessionId;
+
+  /// Cashfree only.
+  final String? sessionId;
+
+  /// PhonePe only.
+  final String? intentUrl;
+
+  MandateGateway get gateway =>
+      intentUrl == null ? MandateGateway.cashfree : MandateGateway.phonepe;
 
   /// `sandbox` or `production`. Decided by the server, so a build cannot be
   /// pointed at the wrong one.
   final String environment;
   final double authorizationAmount;
+}
+
+/// Which edge function a checkout calls, and with what.
+class CheckoutRequest {
+  const CheckoutRequest._(this.function, this.body);
+
+  /// With no [gatewayChoiceFor] this is exactly the request every version
+  /// before the gateway choice sent.
+  factory CheckoutRequest.of({
+    required String? installSource,
+    required PlanShown? shown,
+    required String? gatewayChoiceFor,
+  }) {
+    final Map<String, Object?> body = <String, Object?>{
+      'install_source': ?installSource,
+      ...?shown?.toJson(),
+    };
+    if (gatewayChoiceFor == null) {
+      return CheckoutRequest._('create-cashfree-subscription', body);
+    }
+    return CheckoutRequest._('create-subscription', <String, Object?>{
+      ...body,
+      // What this app can open. The server never answers with another.
+      'gateways': <String>[
+        for (final MandateGateway gateway in MandateGateway.values)
+          gateway.code,
+      ],
+      'upi_app': gatewayChoiceFor,
+    });
+  }
+
+  final String function;
+  final Map<String, Object?> body;
 }
 
 /// Everything the deep-link interface asks of the server.
@@ -81,13 +156,18 @@ abstract class EvosBackend {
   /// charged is read on the server. [shown] is sent only when the paywall
   /// showed an on-demand plan: the server then charges that period, or
   /// refuses with [BackendError.planChanged] when its own answer has moved.
+  ///
+  /// [gatewayChoiceFor] is the package of the chosen UPI app, given only
+  /// while the backend's `gateway_checkout_enabled` is on: the server then
+  /// picks the gateway. Null opens a Cashfree mandate, as always.
   Future<SubscriptionSession> createSubscription(
     String? installSource, {
     PlanShown? shown,
+    String? gatewayChoiceFor,
   });
 
-  /// True once Cashfree reports the mandate authorised.
-  Future<bool> verifySubscription(String subscriptionId);
+  /// Asks the server whether the mandate went through.
+  Future<MandateState> verifySubscription(String subscriptionId);
 
   /// Asks the meta-install-referrer function which Meta ad [referrer] came
   /// from. [referrer] must be Play's whole answer: a cut copy loses the nonce
@@ -367,44 +447,88 @@ class SupabaseEvosBackend implements EvosBackend {
   Future<SubscriptionSession> createSubscription(
     String? installSource, {
     PlanShown? shown,
+    String? gatewayChoiceFor,
   }) =>
       _guard(() async {
         await _ensureSession();
-        final String? source = _source(installSource);
+        final CheckoutRequest request = CheckoutRequest.of(
+          installSource: _source(installSource),
+          shown: shown,
+          gatewayChoiceFor: gatewayChoiceFor,
+        );
         final FunctionResponse response = await _client.functions.invoke(
-          'create-cashfree-subscription',
-          body: <String, Object?>{
-            'install_source': ?source,
-            ...?shown?.toJson(),
-          },
+          request.function,
+          body: request.body,
         );
-        final Object? data = response.data;
-        if (data is! Map) throw const BackendFailure(BackendError.server);
-        final Object? subscriptionId = data['subscription_id'];
-        final Object? sessionId = data['subscription_session_id'];
-        if (subscriptionId is! String || sessionId is! String) {
-          throw const BackendFailure(BackendError.server);
-        }
-        return SubscriptionSession(
-          subscriptionId: subscriptionId,
-          sessionId: sessionId,
-          environment: data['environment'] as String? ?? 'sandbox',
-          authorizationAmount:
-              (data['authorization_amount'] as num?)?.toDouble() ?? 0,
-        );
+        return parseSession(response.data);
       });
 
+  /// The checkout's answer. Anything that could not be opened is a server
+  /// failure here, before a UPI app is touched.
+  @visibleForTesting
+  static SubscriptionSession parseSession(Object? data) {
+    if (data is! Map) throw const BackendFailure(BackendError.server);
+    final Object? subscriptionId = data['subscription_id'];
+    if (subscriptionId is! String || subscriptionId.isEmpty) {
+      throw const BackendFailure(BackendError.server);
+    }
+    final Object? environment = data['environment'];
+    final String environmentName =
+        environment is String ? environment : 'sandbox';
+    final Object? amount = data['authorization_amount'];
+    final double authorizationAmount = amount is num ? amount.toDouble() : 0;
+
+    // Older answers carry no gateway: those are Cashfree's.
+    if (data['gateway'] == MandateGateway.phonepe.code) {
+      final Object? link = data['intent_url'];
+      // The id's prefix is what sends every later question to PhonePe.
+      if (link is! String ||
+          !link.trim().toLowerCase().startsWith('upi://') ||
+          MandateGateway.of(subscriptionId) != MandateGateway.phonepe) {
+        throw const BackendFailure(BackendError.server);
+      }
+      return SubscriptionSession.phonepe(
+        subscriptionId: subscriptionId,
+        intentUrl: link.trim(),
+        environment: environmentName,
+        authorizationAmount: authorizationAmount,
+      );
+    }
+    final Object? sessionId = data['subscription_session_id'];
+    if (sessionId is! String) throw const BackendFailure(BackendError.server);
+    return SubscriptionSession(
+      subscriptionId: subscriptionId,
+      sessionId: sessionId,
+      environment: environmentName,
+      authorizationAmount: authorizationAmount,
+    );
+  }
+
   @override
-  Future<bool> verifySubscription(String subscriptionId) => _guard(() async {
+  Future<MandateState> verifySubscription(String subscriptionId) =>
+      _guard(() async {
         await _ensureSession();
+        final MandateGateway gateway = MandateGateway.of(subscriptionId);
         final FunctionResponse response = await _client.functions.invoke(
-          'verify-cashfree-subscription',
+          gateway == MandateGateway.phonepe
+              ? 'verify-subscription'
+              : 'verify-cashfree-subscription',
           body: <String, Object?>{'subscription_id': subscriptionId},
         );
-        final Object? data = response.data;
-        if (data is! Map) return false;
-        return data['mandate_success'] == true || data['is_active'] == true;
+        return parseMandateState(response.data, gateway);
       });
+
+  @visibleForTesting
+  static MandateState parseMandateState(Object? data, MandateGateway gateway) {
+    if (data is! Map) return MandateState.pending;
+    if (data['mandate_success'] == true || data['is_active'] == true) {
+      return MandateState.confirmed;
+    }
+    return gateway == MandateGateway.phonepe &&
+            data['authorization_status'] == 'FAILED'
+        ? MandateState.failed
+        : MandateState.pending;
+  }
 
   @override
   Future<MetaDecodeResult> decodeMetaReferrer(String referrer) async {
@@ -686,11 +810,12 @@ class UnconfiguredEvosBackend implements EvosBackend {
   Future<SubscriptionSession> createSubscription(
     String? installSource, {
     PlanShown? shown,
+    String? gatewayChoiceFor,
   }) async =>
       throw _failure;
 
   @override
-  Future<bool> verifySubscription(String subscriptionId) async =>
+  Future<MandateState> verifySubscription(String subscriptionId) async =>
       throw _failure;
 
   /// Test mode has no backend to decrypt with.

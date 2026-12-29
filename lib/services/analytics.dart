@@ -319,6 +319,7 @@ class Analytics {
     required String currency,
     required bool simulated,
     required String planPeriod,
+    String? gateway,
   }) {
     _track('Subscription Succeeded', <String, Object>{
       'plan_id': planId,
@@ -326,6 +327,7 @@ class Analytics {
       'currency': currency,
       'simulated': simulated,
       'plan_period': planPeriod,
+      'gateway': ?gateway,
     });
     if (simulated) return;
     _client.send('metaStartTrial', <String, Object?>{
@@ -341,13 +343,20 @@ class Analytics {
     });
   }
 
-  void checkoutCancelled(String planId) =>
-      _track('Checkout Cancelled', <String, Object>{'plan_id': planId});
+  /// [gateway] here and above is `cashfree` or `phonepe`; absent when the
+  /// checkout ended before the server had picked one, and in test mode.
+  void checkoutCancelled(String planId, {String? gateway}) =>
+      _track('Checkout Cancelled', <String, Object>{
+        'plan_id': planId,
+        'gateway': ?gateway,
+      });
 
-  void checkoutFailed(String planId, String reason) => _track(
-    'Checkout Failed',
-    <String, Object>{'plan_id': planId, 'reason': reason},
-  );
+  void checkoutFailed(String planId, String reason, {String? gateway}) =>
+      _track('Checkout Failed', <String, Object>{
+        'plan_id': planId,
+        'reason': reason,
+        'gateway': ?gateway,
+      });
 
   // ---- House plans (the home screen) ----
   //

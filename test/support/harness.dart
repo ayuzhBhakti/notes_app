@@ -214,11 +214,12 @@ class FakeBackend implements EvosBackend {
   Future<SubscriptionSession> createSubscription(
     String? installSource, {
     PlanShown? shown,
+    String? gatewayChoiceFor,
   }) =>
       throw UnimplementedError('Payments go through FakeGateway.');
 
   @override
-  Future<bool> verifySubscription(String subscriptionId) =>
+  Future<MandateState> verifySubscription(String subscriptionId) =>
       throw UnimplementedError('Payments go through FakeGateway.');
 
   @override
@@ -358,7 +359,23 @@ class FakeGateway implements PaymentGateway {
   bool lateConfirm = false;
   int lateChecks = 0;
 
+  /// What [checkSavedAttempt] returns, after how long, and each time it was
+  /// asked (true: after a refusal).
+  PlanPeriod? savedPeriod;
+  Duration savedDelay = Duration.zero;
+  final List<bool> savedChecks = <bool>[];
+
   bool _left = false;
+
+  @override
+  String? lastGateway;
+
+  @override
+  Future<PlanPeriod?> checkSavedAttempt({bool afterRefusal = false}) async {
+    savedChecks.add(afterRefusal);
+    if (savedDelay > Duration.zero) await Future<void>.delayed(savedDelay);
+    return savedPeriod;
+  }
 
   @override
   final bool isSimulated;

@@ -298,6 +298,9 @@ final Provider<PaymentGateway> paymentGatewayProvider =
       ? CashfreePaymentGateway(
           ref.watch(evosBackendProvider),
           installSource: ref.watch(onboardingStoreProvider).installSource,
+          store: ref.watch(onboardingStoreProvider),
+          // Read, not watched: a rebuilt gateway would lose its attempt.
+          gatewayChoice: () => ref.read(remoteConfigProvider).gatewayCheckout,
         )
       : const SimulatedPaymentGateway(),
 );
@@ -506,6 +509,11 @@ class OnboardingController extends Notifier<OnboardingState> {
     // Not awaited: SharedPreferences updates its in-memory copy synchronously,
     // and the disk write must not hold up the screen change.
     unawaited(ref.read(onboardingStoreProvider).save(next));
+    // Paid, whoever said so: an attempt saved on the way here is settled, and
+    // must not open the app again after this access has ended.
+    if (next.stage == OnboardingStage.web) {
+      unawaited(ref.read(onboardingStoreProvider).clearPendingMandate());
+    }
   }
 
   /// Brings the settings and the stage up to date with the server. Run at
@@ -828,19 +836,26 @@ class PurchaseController extends AsyncNotifier<void> {
     } on PaymentCanceled {
       // A cancel is not an error, the same as a cancelled sign-in. The bank
       // may still approve what the UPI app showed, so keep checking.
-      analytics.checkoutCancelled(planId);
+      analytics.checkoutCancelled(planId, gateway: gateway.lastGateway);
       _finish(const AsyncValue<void>.data(null));
       _checkLater(gateway, planId, plan);
       return;
     } on BackendFailure catch (failure, stackTrace) {
       if (failure.kind == BackendError.alreadySubscribed) {
         // Paid earlier, and the device had not heard. Nothing was bought
-        // just now, so no purchase is reported.
+        // just now, so no purchase is reported, unless it was a PhonePe
+        // attempt from this phone that nobody has reported yet. Asked before
+        // the stage moves, which forgets that attempt.
         _finish(const AsyncValue<void>.data(null));
+        _reportSavedAttempt(gateway.checkSavedAttempt(afterRefusal: true));
         onboarding.subscribed();
         return;
       }
-      analytics.checkoutFailed(planId, errorCode(failure));
+      analytics.checkoutFailed(
+        planId,
+        errorCode(failure),
+        gateway: gateway.lastGateway,
+      );
       if (failure.kind == BackendError.signedOut) {
         _finish(const AsyncValue<void>.data(null));
         onboarding.sessionExpired();
@@ -854,7 +869,11 @@ class PurchaseController extends AsyncNotifier<void> {
       _finish(AsyncValue<void>.error(failure, stackTrace));
       return;
     } catch (error, stackTrace) {
-      analytics.checkoutFailed(planId, errorCode(error));
+      analytics.checkoutFailed(
+        planId,
+        errorCode(error),
+        gateway: gateway.lastGateway,
+      );
       _finish(AsyncValue<void>.error(error, stackTrace));
       // A pending or declined attempt may still be approved by the bank.
       if (error is PaymentFailure &&
@@ -872,6 +891,33 @@ class PurchaseController extends AsyncNotifier<void> {
   /// app is still checked on ([_checkLater]).
   void leave() => ref.read(paymentGatewayProvider).leave();
 
+  /// Follows an attempt an earlier run of the app left open: Android closed
+  /// the app while the UPI app was in front. Called when the paywall opens.
+  void checkSavedAttempt() {
+    _reportSavedAttempt(ref.read(paymentGatewayProvider).checkSavedAttempt());
+  }
+
+  /// Reports the purchase of an earlier attempt once [check] confirms it,
+  /// also when [OnboardingController.refresh] let the user in first. Access
+  /// is asked of the server and not assumed: the attempt may have been paid
+  /// long enough ago for its trial to be over.
+  void _reportSavedAttempt(Future<PlanPeriod?> check) {
+    unawaited(check.then((PlanPeriod? period) async {
+      if (period == null || !ref.mounted || state.isLoading) return;
+      final OnboardingStage stage =
+          ref.read(onboardingControllerProvider).stage;
+      if (stage != OnboardingStage.paywall && stage != OnboardingStage.web) {
+        return;
+      }
+      final RemoteConfig config = ref.read(remoteConfigProvider);
+      _reportSuccess(ref.read(paymentGatewayProvider), config.analyticsPlanId,
+          config.trialAmount, period);
+      if (stage == OnboardingStage.web) return;
+      state = const AsyncValue<void>.data(null);
+      await ref.read(onboardingControllerProvider.notifier).refresh();
+    }));
+  }
+
   /// Clears the loading state and closes the processing screen together.
   void _finish(AsyncValue<void> next) {
     state = next;
@@ -879,15 +925,24 @@ class PurchaseController extends AsyncNotifier<void> {
   }
 
   void _succeeded(PaymentGateway gateway, String planId, PaywallPlan plan) {
-    ref.read(analyticsProvider).subscriptionSucceeded(
-          planId: planId,
-          amount: plan.trialAmount,
-          currency: RemoteConfig.currencyCode,
-          simulated: gateway.isSimulated,
-          planPeriod: plan.period.code,
-        );
+    _reportSuccess(gateway, planId, plan.trialAmount, plan.period);
     ref.read(onboardingControllerProvider.notifier).subscribed();
   }
+
+  void _reportSuccess(
+    PaymentGateway gateway,
+    String planId,
+    double amount,
+    PlanPeriod period,
+  ) =>
+      ref.read(analyticsProvider).subscriptionSucceeded(
+            planId: planId,
+            amount: amount,
+            currency: RemoteConfig.currencyCode,
+            simulated: gateway.isSimulated,
+            planPeriod: period.code,
+            gateway: gateway.lastGateway,
+          );
 
   /// A late approval lets the user in by itself, as long as they are still on
   /// the paywall and have not started another attempt.

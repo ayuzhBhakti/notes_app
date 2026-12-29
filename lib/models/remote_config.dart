@@ -61,6 +61,7 @@ class RemoteConfig {
     this.loginSlides = const <LoginSlide>[],
     this.webUrl,
     this.loginOtpRequired = true,
+    this.gatewayCheckout = false,
     this.planId = '',
     this.planName = 'Evos Premium Monthly',
     this.trialAmount = 3,
@@ -167,6 +168,12 @@ class RemoteConfig {
   /// code. The server decides either way: it answers `otp_required` and the
   /// app sends a code after all.
   final bool loginOtpRequired;
+
+  /// The `gateway_checkout_enabled` row. True only when the row is the word
+  /// `true`: Pay Now then lets the server pick the gateway (Cashfree or
+  /// PhonePe). Anything else, a missing row or no network keeps the Cashfree
+  /// checkout as it always was.
+  final bool gatewayCheckout;
 
   /// The Cashfree plan. Blank when the server describes the plan inline.
   /// The server reads its own copy when charging; this one is for analytics.
@@ -430,6 +437,8 @@ class RemoteConfig {
       webUrl: url('webview_url'),
       loginOtpRequired:
           rows['login_otp_required']?.trim().toLowerCase() != 'false',
+      gatewayCheckout:
+          rows['gateway_checkout_enabled']?.trim().toLowerCase() == 'true',
       planId: optional('cashfree_plan_id', d.planId),
       planName: text('plan_name', '$appName Premium Monthly'),
       trialAmount: amount('cashfree_trial_amount', d.trialAmount),

@@ -9,10 +9,13 @@
 //               5 min after the trial or a test-cycle payment, else a day before the period ends)
 //   2. notify   send the notice for planned debits
 //   3. execute  take the money once the notice is 24 h old and Cashfree says it reached the bank
+//               (PhonePe takes it by itself after its notice: the row is only followed)
 //   4. resolve  read the result; a paid debit is recorded like any other payment and opens a period,
 //               a failed one is recorded as failed and ends access
 //   5. retry    a regular debit the bank declined for no funds or a bank-side problem is tried again
 //               on its period's ladder (app_config debit_retry_*; off unless set)
+//
+// Each mandate is debited on the gateway it was opened on (its id says which: _shared/gateway/types.ts).
 //
 // Events, server side, on the same Mixpanel person as the app's (the Supabase user id): Payment
 // Succeeded / Payment Failed as the webhook sends them (via "on_demand_debits", with plan_period),
@@ -36,27 +39,40 @@ import {
   loadAppConfigWithMap,
   type ResolvedAppConfig,
 } from "../_shared/app_config.ts";
-import { cashfreeCall, type CashfreeCallResult, timingSafeEqual } from "../_shared/cashfree.ts";
+import { timingSafeEqual } from "../_shared/cashfree.ts";
+import { cashfreeDebitGateway } from "../_shared/gateway/cashfree.ts";
+import { loadPhonePeConfig, phonepeDebitGateway } from "../_shared/gateway/phonepe.ts";
+import {
+  type DebitGateway,
+  debitGatewayFor,
+  type DebitGateways,
+  type DebitRef,
+  gatewayOf as gatewayName,
+  type GatewayResult,
+} from "../_shared/gateway/types.ts";
 import { logPayment, logPaymentError } from "../_shared/logger.ts";
 import {
-  attemptOutcome,
+  boundedSetting,
   type Cadence,
-  CONTROLLED_API_VERSION,
   type DebitStatus,
   type DebitSummary,
   debitSchedule,
   executionId,
+  failedDebitHandling,
+  isDebitStuck,
+  isGatewaySkippedDebit,
   isNoticeStale,
   isOnDemandPhone,
-  mandateVerdict,
   noticeId,
   type OnDemandMandate,
   OPEN_STATUSES,
   type PaidPayment,
   parseTestPhones,
   paymentsToPlan,
+  pendingDebitAccessEnd,
   type Period,
   retryPlan,
+  selfDebitNoticeId,
 } from "../_shared/on_demand.ts";
 import {
   type DeclinedDebit,
@@ -76,12 +92,17 @@ const FN = "on-demand-debits";
 
 // The database job gives up after 55 s; stop taking new debits well before that.
 const STOP_AFTER_MS = 45_000;
-const ROWS_PER_RUN = 20;
+/**
+ * Rows taken per run and worked side by side: app_config on_demand_rows_per_run (1 to 100) and
+ * on_demand_concurrency (1 to 8). The defaults are the job as it always ran.
+ */
+const DEFAULT_ROWS_PER_RUN = 20;
+const MAX_ROWS_PER_RUN = 100;
+const DEFAULT_CONCURRENCY = 1;
+const MAX_CONCURRENCY = 8;
 /** Page size for the payments a run plans from, and chunk size for lookups by mandate id. */
 const PAGE_SIZE = 1000;
 const IDS_PER_QUERY = 100;
-/** A debit still open this long after it was planned is stuck: someone has to look in Cashfree. */
-const GIVE_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
 /** How soon a notice or execution still under way, or a call with no clear answer, is tried again. */
 const CHECK_AGAIN_MS = 5 * 60 * 1000;
 const PERIODS: readonly Period[] = ["month", "week"];
@@ -122,20 +143,17 @@ interface ProfileRow {
   phone: string | null;
   cashfree_subscription_id: string | null;
   meta_anon_id: string | null;
-}
-
-/** A controlled notice or execution, as Cashfree answers for either. */
-interface ControlledAttempt {
-  notification_status?: string;
-  execution_status?: string;
-  execution_completed_time?: string | null;
-  notification_failure_details?: { failure_reason?: string | null } | null;
-  failure_details?: { failure_reason?: string | null } | null;
+  subscription_status: string | null;
+  subscription_ends_at: string | null;
 }
 
 interface RunContext {
   client: SupabaseClient;
   config: ResolvedAppConfig;
+  /** Cashfree always; PhonePe once its keys are set. */
+  gateways: DebitGateways;
+  /** One app_config row, trimmed; "" when missing. */
+  setting: (key: string) => string;
   testPhones: string[];
   /** app_config debit_retry_*: each period's ladder. */
   retry: Record<Period, RetrySettings>;
@@ -154,8 +172,23 @@ function count(ctx: RunContext, key: string): void {
   ctx.summary[key] = (ctx.summary[key] ?? 0) + 1;
 }
 
-function controlled<T>(ctx: RunContext, method: string, path: string, body?: unknown, idempotencyKey?: string) {
-  return cashfreeCall<T>(ctx.config, method, path, { body, idempotencyKey, apiVersion: CONTROLLED_API_VERSION });
+/** The gateway that owns the row's mandate; throws when it is not set up, so the row is tried later. */
+function gatewayOf(ctx: RunContext, row: DebitRow): DebitGateway {
+  return debitGatewayFor(row.cashfree_subscription_id, ctx.gateways);
+}
+
+/** By the mandate's id, so it holds even while PhonePe's keys are missing. */
+function isSelfDebiting(row: DebitRow): boolean {
+  return gatewayName(row.cashfree_subscription_id) === "phonepe";
+}
+
+function refOf(row: DebitRow): DebitRef {
+  return {
+    mandateId: row.cashfree_subscription_id,
+    paymentId: row.payment_id,
+    noticeId: row.notification_id,
+    executionId: row.execution_id,
+  };
 }
 
 /**
@@ -307,6 +340,7 @@ function declineEvents(ctx: RunContext, row: DebitRow, inserted: boolean, previo
         amount: Number(row.amount),
         currency: "INR",
         via: "on_demand_debits",
+        gateway: gatewayName(row.cashfree_subscription_id),
         cadence: mandate.cadence,
         failure_type: failureType(error),
         will_retry: willRetry,
@@ -355,6 +389,7 @@ function paidEvents(ctx: RunContext, row: DebitRow, profile: ProfileRow | null, 
           amount,
           currency: "INR",
           via: "on_demand_debits",
+          gateway: gatewayName(row.cashfree_subscription_id),
           cadence: mandate.cadence,
           ...(row.attempt > 0 ? { retry_count: row.retry_step } : {}),
         }, row.payment_id),
@@ -367,16 +402,27 @@ function paidEvents(ctx: RunContext, row: DebitRow, profile: ProfileRow | null, 
   });
 }
 
+/** When an unclear answer is read again: the gateway's own pace (PhonePe has a webhook), else 5 minutes. */
+function recheckAt(ctx: RunContext, row: DebitRow): string {
+  const wait = ctx.gateways[gatewayName(row.cashfree_subscription_id)]?.recheckMs ?? CHECK_AGAIN_MS;
+  return new Date(ctx.now.getTime() + wait).toISOString();
+}
+
+/** No answer, a rate limit or a server error: the call may have gone through. */
+function isUnclear(status: number): boolean {
+  return status === 0 || status === 429 || status >= 500;
+}
+
 /** No clear answer (network, 429, 5xx, or still under way): the same step again in a few minutes. */
 async function checkAgain(ctx: RunContext, row: DebitRow, why: string): Promise<void> {
-  const next = { next_at: new Date(ctx.now.getTime() + CHECK_AGAIN_MS).toISOString(), error: why };
+  const next = { next_at: recheckAt(ctx, row), error: why };
   if (await update(ctx, row, next)) count(ctx, `${row.status}_check_again`);
 }
 
-/** Cashfree answered and refused: a new try (new id) half an hour later, until the tries run out. */
-async function afterRefusal(ctx: RunContext, row: DebitRow, step: string, result: CashfreeCallResult<unknown>) {
+/** The gateway answered and refused: a new try (new id) half an hour later, until the tries run out. */
+async function afterRefusal(ctx: RunContext, row: DebitRow, step: string, result: GatewayResult<unknown>) {
   const error = `${step} refused (${result.status}): ${result.error}`;
-  if (result.status === 0 || result.status === 429 || result.status >= 500) {
+  if (isUnclear(result.status)) {
     return await checkAgain(ctx, row, error);
   }
   // Cashfree's own words, so a peak-hour block is retried at the time it names.
@@ -386,6 +432,22 @@ async function afterRefusal(ctx: RunContext, row: DebitRow, step: string, result
     return;
   }
   if (await update(ctx, row, { tries: plan.tries, next_at: plan.at, error })) count(ctx, `${step}_refused`);
+}
+
+/**
+ * A self-debiting gateway's notice with no clear answer may exist and will then be debited, so the
+ * row is followed as noticed (never skipped); execute asks the gateway and notices again, under the
+ * same id, if it says the notice never arrived.
+ */
+async function noticeUnclear(ctx: RunContext, row: DebitRow, id: string, result: GatewayResult<unknown>) {
+  const noted = await update(ctx, row, {
+    status: "notified",
+    notification_id: id,
+    notified_at: ctx.now.toISOString(),
+    next_at: recheckAt(ctx, row),
+    error: `notice unclear (${result.status}): ${result.error}`,
+  });
+  if (noted) count(ctx, "notice_unclear");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -508,7 +570,7 @@ async function retryStep(ctx: RunContext): Promise<void> {
 async function loadProfile(ctx: RunContext, userId: string): Promise<ProfileRow | null> {
   const { data, error } = await ctx.client
     .from("profiles")
-    .select("phone, cashfree_subscription_id, meta_anon_id")
+    .select("phone, cashfree_subscription_id, meta_anon_id, subscription_status, subscription_ends_at")
     .eq("id", userId)
     .maybeSingle<ProfileRow>();
   if (error) throw new Error(`profiles read failed: ${error.message}`);
@@ -517,7 +579,7 @@ async function loadProfile(ctx: RunContext, userId: string): Promise<ProfileRow 
 
 /**
  * Whether a notice or a debit may still go ahead: on the test cycle the phone is still a test
- * phone; the user is still on this mandate; and Cashfree still has it ACTIVE. Settles the row
+ * phone; the user is still on this mandate; and its gateway still has it ACTIVE. Settles the row
  * when not. A regular mandate is debited whatever the test list or the cut-off say.
  */
 async function mayGoAhead(ctx: RunContext, row: DebitRow): Promise<boolean> {
@@ -530,17 +592,12 @@ async function mayGoAhead(ctx: RunContext, row: DebitRow): Promise<boolean> {
     await finish(ctx, row, "skipped", "mandate_not_on_profile");
     return false;
   }
-  const mandate = await cashfreeCall<{ subscription_status?: string }>(
-    ctx.config,
-    "GET",
-    `/subscriptions/${encodeURIComponent(row.cashfree_subscription_id)}`,
-  );
-  if (!mandate.ok) {
+  const mandate = await gatewayOf(ctx, row).mandateStatus(row.cashfree_subscription_id);
+  if (!mandate.ok || !mandate.value) {
     await checkAgain(ctx, row, `mandate read failed (${mandate.status}): ${mandate.error}`);
     return false;
   }
-  const status = (mandate.payload?.subscription_status ?? "UNKNOWN").toUpperCase();
-  const verdict = mandateVerdict(status);
+  const { status, verdict } = mandate.value;
   // Still at the bank, on hold or paused: it may become ACTIVE, and the row times out if not.
   if (verdict === "wait") {
     await checkAgain(ctx, row, `mandate ${status}`);
@@ -557,16 +614,26 @@ async function mayGoAhead(ctx: RunContext, row: DebitRow): Promise<boolean> {
 async function notify(ctx: RunContext, row: DebitRow): Promise<void> {
   if (!(await mayGoAhead(ctx, row))) return;
   const { executeAfter, scheduleDate } = debitSchedule(ctx.now);
-  const notificationId = noticeId(row.payment_id, row.tries, scheduleDate);
-  const period = mandateOf(row).period;
-  const result = await controlled<ControlledAttempt>(ctx, "POST", "/subscriptions/pay/controlled/notify-mandate", {
-    subscription_id: row.cashfree_subscription_id,
-    payment_id: row.payment_id,
-    notification_id: notificationId,
-    payment_amount: Number(row.amount),
-    payment_schedule_date: scheduleDate,
-    payment_remarks: `${ctx.config.appName} ${period === "week" ? "weekly" : "monthly"}`,
-  }, notificationId);
+  const gateway = gatewayOf(ctx, row);
+  const notificationId = gateway.debitsByItself
+    ? selfDebitNoticeId(row.payment_id, row.tries)
+    : noticeId(row.payment_id, row.tries, scheduleDate);
+  const weekly = mandateOf(row).period === "week";
+  const result = await gateway.sendNotice({
+    mandateId: row.cashfree_subscription_id,
+    paymentId: row.payment_id,
+    noticeId: notificationId,
+    amount: Number(row.amount),
+    scheduleDate,
+    remarks: `${ctx.config.appName} ${weekly ? "weekly" : "monthly"}`,
+    // CUSTOM: PhonePe tries a weekly debit once, so our own ladder can run; else its STANDARD 48 h.
+    retryStrategy: weekly && ctx.setting("phonepe_weekly_retry_strategy").toUpperCase() === "CUSTOM"
+      ? "CUSTOM"
+      : undefined,
+  });
+  if (!result.ok && gateway.debitsByItself && isUnclear(result.status)) {
+    return await noticeUnclear(ctx, row, notificationId, result);
+  }
   if (!result.ok) return await afterRefusal(ctx, row, "notice", result);
 
   const noticed = await update(ctx, row, {
@@ -584,43 +651,51 @@ async function notify(ctx: RunContext, row: DebitRow): Promise<void> {
     debitId: row.id,
     subscriptionId: row.cashfree_subscription_id,
     notificationId,
-    status: result.payload?.notification_status ?? null,
+    status: result.value?.status ?? null,
     executeAfter: executeAfter.toISOString(),
   });
 }
 
 /** Step 3: the debit, once the notice has reached the user's bank and is a day old. */
 async function execute(ctx: RunContext, row: DebitRow): Promise<void> {
-  if (!(await mayGoAhead(ctx, row))) return;
-  // Past the day the notice named: debiting now would not match it. Notice again for a new day.
-  if (isNoticeStale(row.schedule_date, ctx.now)) {
-    const replanned = { status: "planned", next_at: ctx.now.toISOString(), tries: 0, error: "notice day passed" };
-    if (!(await update(ctx, row, replanned))) return;
-    count(ctx, "notice_day_passed");
-    logPayment(FN, "notice_day_passed", { debitId: row.id, scheduleDate: row.schedule_date }, "warn");
+  const gateway = gatewayOf(ctx, row);
+  // A gateway that debits by itself after the notice (PhonePe) takes the money whatever this step
+  // decides: never skip it or notice it again (that could debit twice), only follow it to its result.
+  if (!gateway.debitsByItself) {
+    if (!(await mayGoAhead(ctx, row))) return;
+    // Past the day the notice named: debiting now would not match it. Notice again for a new day.
+    if (isNoticeStale(row.schedule_date, ctx.now)) {
+      const replanned = { status: "planned", next_at: ctx.now.toISOString(), tries: 0, error: "notice day passed" };
+      if (!(await update(ctx, row, replanned))) return;
+      count(ctx, "notice_day_passed");
+      logPayment(FN, "notice_day_passed", { debitId: row.id, scheduleDate: row.schedule_date }, "warn");
+      return;
+    }
+  }
+  const notice = await gateway.noticeStatus(refOf(row));
+  if (!notice.ok || !notice.value) {
+    return await checkAgain(ctx, row, `notice read failed (${notice.status}): ${notice.error}`);
+  }
+  // Only a self-debiting gateway says this: the notice never reached it, so it is sent again.
+  if (notice.value.outcome === "missing") {
+    const again = {
+      status: "planned",
+      next_at: ctx.now.toISOString(),
+      notification_id: null,
+      notified_at: null,
+      error: "notice not at the gateway",
+    };
+    if (await update(ctx, row, again)) count(ctx, "notice_missing");
     return;
   }
-  const notice = await controlled<ControlledAttempt>(
-    ctx,
-    "GET",
-    `/subscriptions/payments/${encodeURIComponent(row.payment_id)}/controlled/notifications/${
-      encodeURIComponent(row.notification_id ?? "")
-    }`,
-  );
-  if (!notice.ok) return await checkAgain(ctx, row, `notice read failed (${notice.status}): ${notice.error}`);
-  const noticeOutcome = attemptOutcome(notice.payload?.notification_status);
-  if (noticeOutcome === "failed") {
-    const reason = notice.payload?.notification_failure_details?.failure_reason ?? null;
-    await finish(ctx, row, "failed", "notice_failed", reason);
+  if (notice.value.outcome === "failed") {
+    await finish(ctx, row, "failed", "notice_failed", notice.value.failureReason);
     return;
   }
-  if (noticeOutcome === "wait") return await checkAgain(ctx, row, "notice not delivered yet");
+  if (notice.value.outcome === "wait") return await checkAgain(ctx, row, "notice not delivered yet");
 
   const id = executionId(row.payment_id, row.tries);
-  const result = await controlled<ControlledAttempt>(ctx, "POST", "/subscriptions/pay/controlled/execute-mandate", {
-    payment_id: row.payment_id,
-    execution_id: id,
-  }, id);
+  const result = await gateway.executeDebit({ ...refOf(row), executionId: id });
   if (!result.ok) return await afterRefusal(ctx, row, "execution", result);
 
   const executing = await update(ctx, row, {
@@ -636,28 +711,90 @@ async function execute(ctx: RunContext, row: DebitRow): Promise<void> {
 }
 
 /**
+ * A self-debiting gateway (PhonePe) may report a debit hours after the money moved: while it has no
+ * answer, keep the user's live access a step ahead (pendingDebitAccessEnd), at most a day past the
+ * debit. Only for the mandate the user is on, and only from the access end this run read, so a
+ * payment recorded meanwhile is never written over. A failure here never stops the debit being
+ * followed: the row is checked again either way.
+ */
+async function holdAccessWhilePending(ctx: RunContext, row: DebitRow): Promise<void> {
+  if (!isSelfDebiting(row)) return;
+  try {
+    const profile = await loadProfile(ctx, row.user_id);
+    if (!profile || profile.cashfree_subscription_id !== row.cashfree_subscription_id) return;
+    // Not a cancelled user's: they chose to stop, and a pending debit there is not theirs to wait on.
+    if (profile.subscription_status !== "trial" && profile.subscription_status !== "active") return;
+    const endsAt = pendingDebitAccessEnd(profile.subscription_ends_at, row.executed_at, ctx.now);
+    if (!endsAt) return;
+    const { data, error } = await ctx.client
+      .from("profiles")
+      .update({ subscription_ends_at: endsAt })
+      .eq("id", row.user_id)
+      .eq("cashfree_subscription_id", row.cashfree_subscription_id)
+      .eq("subscription_ends_at", profile.subscription_ends_at)
+      .select("id");
+    if (error) throw new Error(`profiles update failed: ${error.message}`);
+    if ((data ?? []).length === 0) return;
+    count(ctx, "access_held");
+    logPayment(FN, "access_held", { debitId: row.id, subscriptionId: row.cashfree_subscription_id, endsAt });
+  } catch (holdError) {
+    logPaymentError(FN, "access_hold_failed", holdError, { debitId: row.id });
+  }
+}
+
+/**
+ * A self-debiting gateway's failed debit whose mandate has since ended (cancelled or revoked after
+ * the notice): settled as skipped (mandate_<status>, the gateway's words kept as the error), never
+ * recorded as a decline (failedDebitHandling). True when the row is dealt with here, settled or left
+ * to be read again; false for a decline to record as one.
+ */
+async function settledAsMandateEnded(
+  ctx: RunContext,
+  row: DebitRow,
+  reason: string | null,
+  readAgain: (why: string) => Promise<void>,
+): Promise<boolean> {
+  const gateway = gatewayOf(ctx, row);
+  if (!gateway.debitsByItself) return false;
+  const mandate = await gateway.mandateStatus(row.cashfree_subscription_id);
+  const read = mandate.ok && mandate.value ? mandate.value : null;
+  const handling = failedDebitHandling(true, read ? read.verdict : null, isGatewaySkippedDebit(reason));
+  if (handling === "decline") return false;
+  if (handling === "check_again" || !read) {
+    await readAgain(read
+      ? `debit skipped, mandate ${read.status}`
+      : `mandate read failed (${mandate.status}): ${mandate.error}`);
+    return true;
+  }
+  await finish(ctx, row, "skipped", `mandate_${read.status.toLowerCase()}`, reason);
+  return true;
+}
+
+/**
  * Step 4: the result. A paid debit is recorded under its own payment id, the one Cashfree's
  * webhook and verify-cashfree-subscription use too, so it is recorded once whoever gets there first,
  * and the events go from whichever recorded it. Not gated on the test-phone list: the money may
  * already have moved, so it must be recorded.
  */
 async function resolve(ctx: RunContext, row: DebitRow, lastCheck = false): Promise<void> {
-  const result = await controlled<ControlledAttempt>(
-    ctx,
-    "GET",
-    `/subscriptions/payments/${encodeURIComponent(row.payment_id)}/controlled/executions/${
-      encodeURIComponent(row.execution_id ?? "")
-    }`,
-  );
+  const result = await gatewayOf(ctx, row).debitStatus(refOf(row));
   // On the last check of a stuck row there is no "later": with no clear answer it times out (the
-  // money may still move: someone has to look in Cashfree, and the webhook may still record it).
+  // money may still move: someone has to look at the gateway, and a webhook may still record it).
   const unclear = (why: string) =>
     lastCheck
-      ? finish(ctx, row, "failed", "timed_out", `still open three days after it was planned; ${why}`).then(() => {})
+      ? finish(ctx, row, "failed", "timed_out", `still open long after it was planned; ${why}`).then(() => {})
       : checkAgain(ctx, row, why);
-  if (!result.ok) return await unclear(`execution read failed (${result.status}): ${result.error}`);
-  const outcome = attemptOutcome(result.payload?.execution_status);
-  if (outcome === "wait") return await unclear("debit under way");
+  if (!result.ok || !result.value) {
+    if (!lastCheck) await holdAccessWhilePending(ctx, row);
+    return await unclear(`execution read failed (${result.status}): ${result.error}`);
+  }
+  const { outcome, failureReason, completedAt } = result.value;
+  if (outcome === "wait" || outcome === "missing") {
+    // Missing: the gateway has no such debit, so no money is on its way to wait for.
+    if (outcome === "wait" && !lastCheck) await holdAccessWhilePending(ctx, row);
+    return await unclear("debit under way");
+  }
+  if (outcome === "failed" && await settledAsMandateEnded(ctx, row, failureReason, unclear)) return;
   const profile = await loadProfile(ctx, row.user_id);
   const mandate = mandateOf(row);
   // Read before the payment is recorded, so it is the one before this.
@@ -677,9 +814,8 @@ async function resolve(ctx: RunContext, row: DebitRow, lastCheck = false): Promi
       expireProfileOnFailure: profile?.cashfree_subscription_id === row.cashfree_subscription_id,
       mandate,
     });
-    const reason = result.payload?.failure_details?.failure_reason ?? null;
-    if (await finish(ctx, row, "failed", "debit_failed", reason)) {
-      await declineEvents(ctx, row, inserted, previous, reason);
+    if (await finish(ctx, row, "failed", "debit_failed", failureReason)) {
+      await declineEvents(ctx, row, inserted, previous, failureReason);
     }
     return;
   }
@@ -692,7 +828,7 @@ async function resolve(ctx: RunContext, row: DebitRow, lastCheck = false): Promi
     amount: Number(row.amount),
     planType: "monthly",
     status: "success",
-    paidAt: result.payload?.execution_completed_time ?? ctx.now.toISOString(),
+    paidAt: completedAt ?? ctx.now.toISOString(),
     mandate,
   });
   if (await finish(ctx, row, "paid", "debit_success")) {
@@ -707,27 +843,49 @@ async function workStep(ctx: RunContext, startedAt: number): Promise<void> {
     .in("status", [...OPEN_STATUSES])
     .lte("next_at", ctx.now.toISOString())
     .order("next_at", { ascending: true })
-    .limit(ROWS_PER_RUN);
+    .limit(boundedSetting(ctx.setting("on_demand_rows_per_run"), DEFAULT_ROWS_PER_RUN, MAX_ROWS_PER_RUN));
   if (error) throw new Error(`mandate_debits read failed: ${error.message}`);
 
-  for (const row of (data ?? []) as unknown as DebitRow[]) {
-    if (Date.now() - startedAt > STOP_AFTER_MS) break;
-    try {
-      if (ctx.now.getTime() - Date.parse(row.created_at) > GIVE_UP_AFTER_MS) {
-        // A debit already asked for may have been paid: read it once more, and record it if so.
-        if (row.status === "executing") await resolve(ctx, row, true);
-        else await finish(ctx, row, "failed", "timed_out", "still open three days after it was planned");
-      } else if (row.status === "planned") {
-        await notify(ctx, row);
-      } else if (row.status === "notified") {
-        await execute(ctx, row);
-      } else {
-        await resolve(ctx, row);
+  // Side by side, but one user's rows always in one worker, in next_at order: two of their rows at
+  // once could record payments out of order or read a stale profile. One worker (the default) takes
+  // every row in next_at order, as the job always did.
+  const rows = (data ?? []) as unknown as DebitRow[];
+  const concurrency = boundedSetting(ctx.setting("on_demand_concurrency"), DEFAULT_CONCURRENCY, MAX_CONCURRENCY);
+  const queues = concurrency === 1 ? [rows] : [...Map.groupBy(rows, (row) => row.user_id).values()];
+  let next = 0;
+  const worker = async () => {
+    while (next < queues.length) {
+      for (const row of queues[next++]) {
+        if (Date.now() - startedAt > STOP_AFTER_MS) return;
+        await workRow(ctx, row);
       }
-    } catch (rowError) {
-      count(ctx, "errors");
-      logPaymentError(FN, "debit_step_failed", rowError, { debitId: row.id, status: row.status });
     }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, queues.length) }, worker));
+}
+
+async function workRow(ctx: RunContext, row: DebitRow): Promise<void> {
+  try {
+    const stuck = isDebitStuck(row.created_at, row.status, isSelfDebiting(row), ctx.now);
+    if (stuck && row.status !== "executing") {
+      await finish(ctx, row, "failed", "timed_out", "still open long after it was planned");
+    } else if (!ctx.gateways[gatewayName(row.cashfree_subscription_id)]) {
+      // PhonePe's keys are missing: wait for them, without holding up the other rows every minute.
+      await checkAgain(ctx, row, "its gateway is not set up");
+      logPayment(FN, "gateway_not_set_up", { debitId: row.id, subscriptionId: row.cashfree_subscription_id }, "warn");
+    } else if (stuck) {
+      // A debit already asked for may have been paid: read it once more, and record it if so.
+      await resolve(ctx, row, true);
+    } else if (row.status === "planned") {
+      await notify(ctx, row);
+    } else if (row.status === "notified") {
+      await execute(ctx, row);
+    } else {
+      await resolve(ctx, row);
+    }
+  } catch (rowError) {
+    count(ctx, "errors");
+    logPaymentError(FN, "debit_step_failed", rowError, { debitId: row.id, status: row.status });
   }
 }
 
@@ -756,9 +914,15 @@ Deno.serve(async (req) => {
     }
 
     const { config, map } = await loadAppConfigWithMap(client);
+    const phonepe = loadPhonePeConfig(map);
     const ctx: RunContext = {
       client,
       config,
+      gateways: {
+        cashfree: cashfreeDebitGateway(config),
+        ...(phonepe ? { phonepe: phonepeDebitGateway(phonepe) } : {}),
+      },
+      setting: (key) => getConfigValue(map, key),
       testPhones: parseTestPhones(getConfigValue(map, "on_demand_test_phones")),
       retry: { month: parseRetrySettings(map, "month"), week: parseRetrySettings(map, "week") },
       now: new Date(),

@@ -20,7 +20,8 @@ Start here. Every document in this folder describes the code as it actually is, 
 | — | [Admin panel guide](ADMIN_PANEL_GUIDE.md) | For admins, in plain words: unlocking the panel, adding a source, what each field changes, the rules, install links |
 | — | [Better plans, no AI](HOUSE_PLAN_V2_PLAN.md) | The plan (not built) to make house plans from real room sizes and proven templates, with Vastu and open space, by code only (₹0 a plan), and to remove the AI |
 | — | [3D house model plan](HOUSE_3D_PLAN.md) | A free on-phone 3D model drawn from the plan's own geometry (step 1, built 2026-12-17: its rules are under "As built"), and the house pack, one PDF of a plot made on the phone (2026-12-17). The AI realistic picture (step 2) was built, deployed and removed on 2026-12-17 at the owner's request |
-| — | [On-demand and weekly plan](ON_DEMAND_AND_WEEKLY_PLAN.md) | The plan (not built) for on-demand mandates and a monthly/weekly period set from the backend, ported from CashAlert |
+| — | [On-demand and weekly plan](ON_DEMAND_AND_WEEKLY_PLAN.md) | On-demand mandates and a monthly/weekly period set from the backend, ported from CashAlert. Live since 2026-12-29, switched off except for one test phone |
+| — | [PhonePe](PHONEPE_PLAN.md) | PhonePe as a second payment gateway beside Cashfree, ported from CashAlert; backend live but switched off since 2026-12-29, app not released: settings, functions, switch-on order, tests, questions for PhonePe |
 | — | [Marketing tracker](MARKETING_TRACKER.md) | The Ghar AI tabs of the daily marketing sheet: what each column means, how the 09:10 IST push fills them, the owner's one-time setup |
 | — | [Mixpanel events guide](MIXPANEL_EVENTS_GUIDE.md) | For the team, in plain words: every app and server event, the ad fields on each, ready-made reports |
 

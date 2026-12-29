@@ -35,7 +35,34 @@ class OnboardingStore {
   Future<void> saveSession(String session) =>
       _prefs.setString(_sessionKey, session);
 
-  Future<void> clearSession() => _prefs.remove(_sessionKey);
+  /// Everything leaves the in-memory copy at once; only the disk is awaited.
+  Future<void> clearSession() => Future.wait(<Future<void>>[
+        _prefs.remove(_sessionKey),
+        clearPendingMandate(),
+      ]);
+
+  static const String _pendingMandateKey = 'pending_phonepe_mandate_v1';
+  static const String _pendingPeriodKey = 'pending_phonepe_period_v1';
+
+  /// The PhonePe mandate last opened in a UPI app and not settled yet. Kept
+  /// because Android may close the app while the UPI app is in front, and
+  /// PhonePe has no SDK that calls back afterwards. Belongs to the sign-in:
+  /// gone with it.
+  String? get pendingMandate => _prefs.getString(_pendingMandateKey);
+
+  /// The plan period it was opened for (`PlanPeriod.code`).
+  String? get pendingMandatePeriod => _prefs.getString(_pendingPeriodKey);
+
+  Future<void> savePendingMandate(String subscriptionId, String period) =>
+      Future.wait(<Future<bool>>[
+        _prefs.setString(_pendingMandateKey, subscriptionId),
+        _prefs.setString(_pendingPeriodKey, period),
+      ]);
+
+  Future<void> clearPendingMandate() => Future.wait(<Future<bool>>[
+        _prefs.remove(_pendingMandateKey),
+        _prefs.remove(_pendingPeriodKey),
+      ]);
 
   static const String _configKey = 'evos_config_v1';
 

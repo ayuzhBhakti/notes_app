@@ -305,6 +305,8 @@ export function resolveConfig(allRows, { language = "en", plan = null } = {}) {
     webUrl: url("webview_url"),
     // RemoteConfig.loginOtpRequired: only the word false turns the SMS code off.
     loginOtpRequired: raw("login_otp_required").toLowerCase() !== "false",
+    // RemoteConfig.gatewayCheckout: only the word true lets the server pick the gateway.
+    gatewayCheckout: raw("gateway_checkout_enabled").toLowerCase() === "true",
     trialAmount,
     recurringAmount,
     trialPriceLabel,

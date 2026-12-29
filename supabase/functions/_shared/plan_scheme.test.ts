@@ -289,3 +289,28 @@ Deno.test("no readable account id: legacy, even at 100 percent", () => {
   const plan = resolveUserPlan({ config, sourcePeriod: null, createdAt: NEW_USER, phone: null, userId: null });
   assertEquals(plan.scheme, "legacy");
 });
+
+Deno.test("a price test phone pays the test price, on the new plan only", () => {
+  const TEST_PHONE = "919818599930";
+  const plan = (rows: Record<string, string>, phone = TEST_PHONE, userId = USER) =>
+    resolveUserPlan({ config: reader({ ...BASE, ...rows }), sourcePeriod: null, createdAt: OLD_USER, phone, userId });
+  const testing = { on_demand_test_phones: "9818599930, 9000000001", price_test_phones: "9818599930", price_test_amount: "2" };
+
+  assertEquals(plan(testing).recurring_amount, 2);
+  assertEquals(plan({ ...testing, plan_period: "week" }), {
+    scheme: "on_demand",
+    period: "week",
+    trial_amount: 3,
+    recurring_amount: 2,
+  });
+  // Another test phone, a blank or bad amount, or today's plan: the normal price.
+  assertEquals(plan({ ...testing, plan_period: "week" }, "919000000001").recurring_amount, 499);
+  assertEquals(plan({ ...testing, price_test_amount: "" }).recurring_amount, 299);
+  assertEquals(plan({ ...testing, price_test_amount: "free" }).recurring_amount, 299);
+  assertEquals(plan({ ...testing, on_demand_test_phones: "" }), {
+    scheme: "legacy",
+    period: "month",
+    trial_amount: 3,
+    recurring_amount: 299,
+  });
+});

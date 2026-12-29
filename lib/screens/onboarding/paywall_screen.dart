@@ -47,6 +47,7 @@ class _PaywallScreenState extends ConsumerState<PaywallScreen> {
     ref
         .read(analyticsProvider)
         .paywallViewed(language: ref.read(appLanguageProvider).code);
+    ref.read(purchaseControllerProvider.notifier).checkSavedAttempt();
     // Coming back from the UPI app is the moment the server may know more
     // than the device: Android can restart the app while the UPI app is in
     // front, and the answer to the payment is then lost on the way back.

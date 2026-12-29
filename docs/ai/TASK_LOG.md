@@ -15,6 +15,59 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-29 — First real PhonePe payment checked
+
+**Request:** "i paid the 1 rupee, check it now"; then "update the docs".
+**Changes:** docs only.
+**Verified (our database and PhonePe's API, read-only):** ₹1 paid at 15:53:27 UTC on `pp_36822f3616a7_1798559607283`: PhonePe says COMPLETED, mandate ACTIVE, on demand, at most ₹2. The webhook came 16 s later and took about 2 s; one payment recorded; access on. The notice for ₹2 went out at 15:59 (`NOTIFIED`). The owner pressed Back on two earlier attempts (15:52:28, 15:53:04): no money taken; both were closed by PhonePe's failed webhooks about 14 minutes later and did not touch the paid access. The Cashfree test debit is untouched.
+**Found:** the merchant account is `BHAKTILOKAPPONLINE`; CashAlert's is `BHAKTILOKONLINE`, so this is not CashAlert's. Whether another app uses it is for the owner to confirm. The website names Spacewire as Ghar AI's operator.
+**Not verified:** a debit, a decline, a cancel, the name users see in the UPI app.
+**Docs:** PHONEPE_PLAN, AGENT_CONTEXT, TASK_LOG.
+**Follow-ups:** 2026-12-30: the Cashfree ₹2 after 07:22 UTC, the PhonePe ₹2 after about 16:04 UTC; then the cancel test.
+
+## 2026-12-29 — PhonePe switched on for one test phone
+
+**Request:** test PhonePe with the number 8923210879; "yes make all five changes now, phone is connected".
+**Changes (live):** `on-demand-debits` v3 deployed; `phonepe_sync_function_url`, `phonepe_webhook_retry_url`; `phonepe_environment` = `production`; `phonepe_test_phones` = `8923210879`; `on_demand_test_phones` gains the same number (₹2 a week instead of ₹499 a month); `gateway_checkout_enabled` = `true`. A release build 1.0.11 (12) was installed on the USB test phone over 1.0.10 (same upload key); `pubspec.yaml` was not changed.
+**Verified:** the new job's runs all answered 200 and the ₹2 debit due 2026-12-30 07:22 UTC is untouched; no other function changed version; both helper jobs answer 200; `my_plan` gives the test number ₹1 then ₹2 a week, and an ordinary user ₹1 then ₹499 a month; sign-ups and payments went on. On the phone: signed in with the number, the paywall shows ₹1, then ₹2 a week. 406 Deno tests pass. **Not verified:** any PhonePe payment. The phone's only UPI app, Paytm, offers no UPI handler, so the app correctly says no UPI app was found.
+**Docs:** PHONEPE_PLAN, AGENT_CONTEXT, TASK_LOG.
+**Follow-ups:** the owner sets up a UPI app and pays ₹1; check the mandate, webhook, notice and the ₹2 debit; then cancel in the UPI app.
+
+## 2026-12-29 — PhonePe keys and webhook login set, still switched off
+
+**Request:** "i have added all credentials into env file now you can move forward".
+**Changes:** live `app_config` only, four private rows filled from `.env`: `phonepe_webhook_username`, `phonepe_webhook_password`, `phonepe_client_id`, `phonepe_client_secret`. No code, deploy or switch changed.
+**Why the keys too:** the webhook answers `Not configured` until the client id and secret are set, not only its own login. The plan said keys must wait for the new debit job; the rule is really about the environment, percent and test phones, which decide who can get PhonePe, and those are still off.
+**Verified:** PhonePe production accepts the keys (login only); the sandbox refuses them. Live webhook: wrong password 401, right password 200 on an ignored event, nothing saved. All switches off, no PhonePe mandate, no PhonePe row public, no failed job in the hour. **Not verified:** an event sent by PhonePe, a mandate, a debit, whose merchant account it is.
+**Docs:** PHONEPE_PLAN, AGENT_CONTEXT, TASK_LOG.
+**Follow-ups:** the owner confirms the merchant account; a longer webhook password; after the ₹2 debit on 2026-12-30, deploy `on-demand-debits`.
+
+## 2026-12-29 — PhonePe backend deployed, switched off
+
+**Request:** "yes deploy it switched off and make sure nothing else will change in production".
+**Changes:** live: migrations `20261229180000`, `20261229181000`, `20261229182000`, each in one transaction and recorded; five new functions at v1. `on-demand-debits` left at v2 on purpose: a ₹2 test debit is due 2026-12-30 07:22 UTC.
+**Verified:** before and after: settings, existing jobs, columns, policies and the nine existing functions unchanged. The new `my_plan` answers the same as the old one for 401 accounts, the test phone included. 13,356 old mandates copied into the registry. New functions refuse calls without a login, secret or webhook password. Sign-ups and payments went on. **Not verified:** a real PhonePe webhook (no username, password or keys set yet).
+**Docs:** PHONEPE_PLAN, 09-deep-link-onboarding, 10-analytics, README, AGENT_CONTEXT, TASK_LOG.
+**Follow-ups:** the owner sets the webhook username and password; after the ₹2 test, deploy `on-demand-debits`, then keys.
+
+## 2026-12-29 — PhonePe built in code, the CashAlert way
+
+**Request:** "we already implemented in cashalert so we need to implement in same way as cashalert with all config".
+**Changes:** server: five new functions, `_shared/gateway/`, `_shared/cron_auth.ts`, `on-demand-debits` behind a gateway interface, three migrations, `supabase/tests/phonepe_gateway.sql`. App: `gateway_checkout_enabled`, `create-subscription`/`verify-subscription`, `openMandateLink`, a saved PhonePe attempt, `gateway` on three events. Admin preview mirrors the new setting. Everything is off by default.
+**Why:** a port with CashAlert's ids, names and rules; the differences and their reasons are in PHONEPE_PLAN section 3.
+**Verified:** `flutter analyze` clean, 519 Flutter, 406 Deno and 31 admin tests pass; every function type-checks; a debug APK builds. Migrations and SQL checks ran on a throwaway Postgres. Real functions run end to end with a fake PhonePe and Cashfree: 61 checks. The debit job, old against new on Cashfree: same requests, rows and access. Two agent reviews (server, app); fixed: unreported trials, access after a trial had ended, a late trial taking over a newer plan, sandbox for real users, a missing registry row. **Not verified:** a real PhonePe answer, a phone.
+**Docs:** PHONEPE_PLAN (rewritten), 09-deep-link-onboarding, 10-analytics, README, AGENT_CONTEXT, TASK_LOG.
+**Follow-ups:** PhonePe merchant account; the double-autopay risk (PHONEPE_PLAN section 7); switch-on steps, each with the owner's go-ahead.
+
+## 2026-12-29 — Plan: PhonePe as a second payment gateway
+
+**Request:** can PhonePe be added without an app release (no: the live app only opens Cashfree's SDK); then "write the full plan".
+**Changes:** new `docs/PHONEPE_PLAN.md`. No code, deploy, migration or live setting changed.
+**Why:** a port of CashAlert's live PhonePe code onto our on-demand debit job, with the gateway chosen on the server and kept separate from the weekly plan, so each can be measured alone.
+**Verified:** read against our payment functions, the app's gateway code, CashAlert's code and rollout notes, PhonePe's current AutoPay pages, and a read-only count of accounts and payments per day in production. Not found in PhonePe's pages: fees, API limits, webhook retry rules.
+**Docs:** PHONEPE_PLAN (new), README, AGENT_CONTEXT (also three "uncommitted" notes corrected), TASK_LOG.
+**Follow-ups:** the owner's decisions P-1 to P-6 and the PhonePe merchant account.
+
 ## 2026-12-29 — Meta Subscribe only for a first payment of ₹499 or more
 
 **Request:** bring CashAlert's rule (T-167, D-78) to Ghar AI, deploy it and set the minimum to 499.

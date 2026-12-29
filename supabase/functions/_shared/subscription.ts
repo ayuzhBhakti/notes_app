@@ -41,6 +41,11 @@ export interface RecordPaymentInput {
    */
   expireProfileOnFailure?: boolean;
   /**
+   * False for a payment recorded late, after the user has paid on another mandate: the row is
+   * kept, but the profile stays on the mandate that gives the access. Default true.
+   */
+  moveProfileOnSuccess?: boolean;
+  /**
    * The on-demand mandate the payment is on (null: PERIODIC), when the caller has read it already.
    * Left out, a successful payment looks it up. Decides what a paid period is (a month or a week)
    * and whether access gets the on-demand buffer.
@@ -305,6 +310,9 @@ export async function recordSubscriptionPayment(
     throw insertError;
   }
 
+  if (input.status === "success" && input.moveProfileOnSuccess === false) {
+    return { inserted: true, planEndsAt: planEndsAtValue };
+  }
   if (input.status === "success") {
     await client
       .from("profiles")

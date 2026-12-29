@@ -98,6 +98,33 @@ export function accessEndsAt(planEndsAt: string, onDemand: boolean): string {
   return onDemand ? new Date(Date.parse(planEndsAt) + ACCESS_GRACE_MS).toISOString() : planEndsAt;
 }
 
+/**
+ * While a self-debiting gateway (PhonePe) still says a debit is under way, access is held open this
+ * far ahead of now, so a late answer does not lock out a user whose money has moved. CashAlert's
+ * first PhonePe debit was taken at 18:51 IST but reported COMPLETED only at 22:42 IST (its D-67).
+ */
+export const PENDING_HOLD_STEP_MS = 2 * HOUR_MS;
+/** ...but never past this long after the debit was asked for: an unpaid user does not keep it. */
+export const PENDING_HOLD_MAX_MS = 24 * HOUR_MS;
+
+/**
+ * The new access end while a debit is still under way, or null to leave it. Only moves a live access
+ * end later (never brings back one that has passed), to now + PENDING_HOLD_STEP_MS, capped at
+ * PENDING_HOLD_MAX_MS after [executedAt]. A paid debit then sets access as usual; a failed one ends it.
+ */
+export function pendingDebitAccessEnd(
+  endsAt: string | null | undefined,
+  executedAt: string | null | undefined,
+  now: Date,
+): string | null {
+  const endsMs = Date.parse(endsAt ?? "");
+  const executedMs = Date.parse(executedAt ?? "");
+  if (Number.isNaN(endsMs) || Number.isNaN(executedMs)) return null;
+  if (endsMs <= now.getTime()) return null;
+  const target = Math.min(now.getTime() + PENDING_HOLD_STEP_MS, executedMs + PENDING_HOLD_MAX_MS);
+  return target > endsMs ? new Date(target).toISOString() : null;
+}
+
 /** The calendar day in India, "YYYY-MM-DD". */
 export function istDate(at: Date = new Date()): string {
   return new Date(at.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
@@ -121,6 +148,15 @@ export function isDebitPaymentId(paymentId: string | null | undefined): boolean 
  */
 export function noticeId(paymentId: string, tries: number, scheduleDate: string): string {
   return `${paymentId}_n${tries + 1}_${scheduleDate.slice(0, 10).replace(/-/g, "")}`;
+}
+
+/**
+ * The notice id on a gateway that debits by itself (PhonePe): one per try, without the date, so a
+ * notice whose answer was lost is always asked about under the same id, even after midnight, and
+ * never sent again under another (that could debit twice).
+ */
+export function selfDebitNoticeId(paymentId: string, tries: number): string {
+  return `${paymentId}_n${tries + 1}`;
 }
 
 export function executionId(paymentId: string, tries: number): string {
@@ -182,6 +218,52 @@ export function mandateVerdict(status: string | null | undefined): "go" | "wait"
   const normalized = (status ?? "").toUpperCase();
   if (normalized === "ACTIVE") return "go";
   return CLOSED_MANDATE_STATUSES.has(normalized) ? "end" : "wait";
+}
+
+/**
+ * What a failed debit means. A self-debiting gateway (PhonePe) takes the debit by itself after its
+ * notice, even when the user cancels in between, and then reports it failed
+ * (SUBSCRIPTION_DEBIT_SKIPPED). That is the user stopping, not a decline: no failed payment, no lost
+ * access, no retry ladder, so its mandate is read first. null: that read failed, so the debit is
+ * read again later. A skipped debit on a mandate not yet settled (a cancel in progress, paused) is
+ * read again too. Cashfree's mandate is checked just before it debits, so its declines stay declines.
+ */
+export function failedDebitHandling(
+  debitsByItself: boolean,
+  mandate: "go" | "wait" | "end" | null,
+  gatewaySkipped = false,
+): "decline" | "mandate_ended" | "check_again" {
+  if (!debitsByItself) return "decline";
+  if (mandate === null) return "check_again";
+  if (mandate === "end") return "mandate_ended";
+  return mandate === "wait" && gatewaySkipped ? "check_again" : "decline";
+}
+
+/** PhonePe's words for a debit it never tried, as failureText writes them. */
+export function isGatewaySkippedDebit(reason: string | null | undefined): boolean {
+  return /SUBSCRIPTION[_ ]DEBIT[_ ]SKIPPED/i.test(reason ?? "");
+}
+
+/** A debit still open this long after it was planned is stuck: someone has to look at the gateway. */
+export const STUCK_AFTER_MS = 3 * 24 * HOUR_MS;
+/**
+ * A noticed debit on a gateway that takes the money by itself (PhonePe) is followed this long: the
+ * money may move up to three days after the notice (24 h, then PhonePe's own retries for 48 h), and
+ * a debit taken must be recorded.
+ */
+export const SELF_DEBIT_STUCK_MS = 10 * 24 * HOUR_MS;
+
+/** [selfDebiting]: by the mandate's id, so it holds even while that gateway's keys are missing. */
+export function isDebitStuck(createdAt: string, status: DebitStatus, selfDebiting: boolean, now: Date): boolean {
+  const limitMs = selfDebiting && status !== "planned" ? SELF_DEBIT_STUCK_MS : STUCK_AFTER_MS;
+  return now.getTime() - Date.parse(createdAt) > limitMs;
+}
+
+/** A whole-number setting from 1 to [max]; blank or anything else is [fallback]. */
+export function boundedSetting(value: string, fallback: number, max: number): number {
+  const trimmed = value.trim();
+  const parsed = Number(trimmed);
+  return trimmed !== "" && Number.isInteger(parsed) && parsed >= 1 && parsed <= max ? parsed : fallback;
 }
 
 const FAILED_STATUSES = new Set(["FAILED", "CANCELLED", "REJECTED", "EXPIRED"]);

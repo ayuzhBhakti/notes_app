@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../models/my_plan.dart';
 import 'evos_backend.dart';
+import 'onboarding_store.dart';
 
 /// A UPI app installed on this phone that can approve an AutoPay mandate.
 class UpiApp {
@@ -37,7 +38,7 @@ enum PaymentError {
   /// The UPI app or the bank refused.
   declined,
 
-  /// Cashfree has not confirmed the mandate in the time the screen waits.
+  /// The gateway has not confirmed the mandate in the time the screen waits.
   /// Money may have moved: the gateway keeps checking ([PaymentGateway.checkLastAttempt]).
   pending,
 
@@ -53,7 +54,7 @@ class PaymentFailure implements Exception {
 
   final PaymentError kind;
 
-  /// Cashfree's own short code for a refusal, for analytics.
+  /// The gateway's own short code for a refusal, for analytics.
   final String? code;
 
   @override
@@ -90,10 +91,23 @@ abstract class PaymentGateway {
   void leave();
 
   /// Keeps asking about the last attempt for a minute, without blocking any
-  /// screen; true once Cashfree confirms it. Cashfree's answer on the phone is
+  /// screen; true once the gateway confirms it. Its answer on the phone is
   /// not final, and the bank may still approve. A new [subscribe] makes this
   /// return false.
   Future<bool> checkLastAttempt();
+
+  /// The same, for an earlier attempt whose outcome this phone never heard:
+  /// Android closed the app while the UPI app was in front. The plan period
+  /// it paid for, or null with none, or none confirmed.
+  ///
+  /// Does nothing once this run has started an attempt, which has its own
+  /// checks; [afterRefusal] asks anyway, when the server refused a new
+  /// attempt because an earlier one is already paid.
+  Future<PlanPeriod?> checkSavedAttempt({bool afterRefusal = false});
+
+  /// Who took the last attempt (`cashfree` or `phonepe`), for analytics. Null
+  /// until the server has answered it, and in test mode.
+  String? get lastGateway;
 }
 
 /// Stands in when the build has no backend. Every purchase succeeds, nothing
@@ -131,6 +145,13 @@ class SimulatedPaymentGateway implements PaymentGateway {
 
   @override
   Future<bool> checkLastAttempt() async => false;
+
+  @override
+  Future<PlanPeriod?> checkSavedAttempt({bool afterRefusal = false}) async =>
+      null;
+
+  @override
+  String? get lastGateway => null;
 }
 
 /// What the Cashfree SDK said when the UPI app handed back.
@@ -161,6 +182,14 @@ abstract class PaymentsPlatform {
     required String subscriptionId,
     required String sessionId,
     required String environment,
+    required String upiPackage,
+  });
+
+  /// Opens a PhonePe mandate [link] (`upi://` only) in [upiPackage]. Returns
+  /// once it is opened. There is no SDK and no callback: when the user comes
+  /// back, the server is asked.
+  Future<void> openMandateLink({
+    required String link,
     required String upiPackage,
   });
 
@@ -240,6 +269,16 @@ class MethodChannelPaymentsPlatform implements PaymentsPlatform {
       });
 
   @override
+  Future<void> openMandateLink({
+    required String link,
+    required String upiPackage,
+  }) =>
+      _channel.invokeMethod<void>('openMandateLink', <String, Object?>{
+        'link': link,
+        'upiPackage': upiPackage,
+      });
+
+  @override
   Future<void> nextResume() {
     final Completer<void> resumed = Completer<void>();
     late final AppLifecycleListener listener;
@@ -251,7 +290,8 @@ class MethodChannelPaymentsPlatform implements PaymentsPlatform {
   }
 }
 
-/// Cashfree UPI AutoPay, the same flow as CashAlert's PaywallActivity:
+/// UPI AutoPay through the server, the same flow as CashAlert's
+/// PaywallActivity:
 ///
 /// 1. the server creates the subscription (at most [holdLimit]),
 /// 2. the Cashfree SDK opens the chosen UPI app,
@@ -267,18 +307,31 @@ class MethodChannelPaymentsPlatform implements PaymentsPlatform {
 /// for a long time, with no way out. Now [startSubscription] returns as soon
 /// as the UPI app opens, the callback arrives separately, and every wait is
 /// capped; [leave] lets the user stop waiting.
+///
+/// While [gatewayChoice] says so (`gateway_checkout_enabled`), the server
+/// picks the gateway of each new attempt. A PhonePe one opens the server's
+/// `upi://` link instead of the Cashfree SDK in step 2, and is confirmed as
+/// soon as the app comes back in step 3; the rest is the same. (The class
+/// keeps its name from when Cashfree was the only one.)
 class CashfreePaymentGateway implements PaymentGateway {
   CashfreePaymentGateway(
     this._backend, {
     String? installSource,
     PaymentsPlatform? platform,
+    bool Function()? gatewayChoice,
+    this._store,
+    this._now = DateTime.now,
     this.holdLimit = const Duration(seconds: 6),
+    this.choiceHoldLimit = const Duration(seconds: 10),
     this.holdInterval = const Duration(seconds: 1),
     this.backgroundLimit = const Duration(seconds: 60),
     this.backgroundInterval = const Duration(seconds: 3),
     this.callbackGrace = const Duration(milliseconds: 1500),
   })  : _installSource = installSource?.trim().toLowerCase(),
-        _platform = platform ?? MethodChannelPaymentsPlatform();
+        _platform = platform ?? MethodChannelPaymentsPlatform(),
+        _gatewayChoice = gatewayChoice ?? _noChoice;
+
+  static bool _noChoice() => false;
 
   final EvosBackend _backend;
   final PaymentsPlatform _platform;
@@ -287,8 +340,20 @@ class CashfreePaymentGateway implements PaymentGateway {
   /// and price can be used. Fixed per install.
   final String? _installSource;
 
+  /// Read at each Pay Now, never kept: the switch may change while the app
+  /// is open.
+  final bool Function() _gatewayChoice;
+
+  /// Where an open PhonePe attempt is written down ([checkSavedAttempt]).
+  final OnboardingStore? _store;
+  final DateTime Function() _now;
+
   /// The longest the processing screen holds the user, per wait.
   final Duration holdLimit;
+
+  /// The same for creating a mandate while the server picks the gateway: it
+  /// may first ask about an earlier attempt, so nobody pays twice.
+  final Duration choiceHoldLimit;
   final Duration holdInterval;
   final Duration backgroundLimit;
   final Duration backgroundInterval;
@@ -297,8 +362,12 @@ class CashfreePaymentGateway implements PaymentGateway {
   /// Each Pay Now is a new attempt with its own subscription id; answers about
   /// any other id are ignored.
   String? _lastSubscriptionId;
+  MandateGateway? _lastGateway;
   int _attempt = 0;
   Completer<void>? _left;
+
+  @override
+  String? get lastGateway => _lastGateway?.code;
 
   @override
   bool get isSimulated => false;
@@ -320,6 +389,7 @@ class CashfreePaymentGateway implements PaymentGateway {
   }) async {
     final int attempt = ++_attempt;
     _lastSubscriptionId = null;
+    _lastGateway = null;
     final Completer<void> left = Completer<void>();
     _left = left;
 
@@ -343,19 +413,98 @@ class CashfreePaymentGateway implements PaymentGateway {
     }
 
     onStage?.call(CheckoutStage.preparing);
+    final bool choice = _gatewayChoice();
     final SubscriptionSession session;
     try {
       session = await unlessLeft(
         _backend
-            .createSubscription(_installSource, shown: shown)
-            .timeout(holdLimit),
+            .createSubscription(
+              _installSource,
+              shown: shown,
+              gatewayChoiceFor: choice ? app.packageName : null,
+            )
+            .timeout(choice ? choiceHoldLimit : holdLimit),
       );
     } on TimeoutException {
       throw const PaymentFailure(PaymentError.slowNetwork);
     }
     if (attempt != _attempt) throw const PaymentCanceled();
     _lastSubscriptionId = session.subscriptionId;
+    _lastGateway = session.gateway;
 
+    onStage?.call(CheckoutStage.openingApp);
+    final String? link = session.intentUrl;
+    if (link != null) {
+      // With nothing shown the server opens a month.
+      final PlanPeriod period = shown?.period ?? PlanPeriod.month;
+      // Not awaited: the in-memory copy is there at once, and the disk write
+      // must not hold up the UPI app.
+      unawaited(
+        _store?.savePendingMandate(session.subscriptionId, period.code),
+      );
+      await _approveInApp(session.subscriptionId, link, app, unlessLeft);
+    } else {
+      await _approveWithCashfree(session, app, unlessLeft);
+    }
+
+    onStage?.call(CheckoutStage.confirming);
+    final MandateState answer = await unlessLeft(
+      _awaitAnswer(session.subscriptionId, holdLimit, holdInterval),
+    );
+    switch (answer) {
+      case MandateState.confirmed:
+        return;
+      case MandateState.failed:
+        throw const PaymentFailure(PaymentError.declined,
+            code: _mandateFailedCode);
+      case MandateState.pending:
+        throw const PaymentFailure(PaymentError.pending);
+    }
+  }
+
+  /// PhonePe: opens [link] and returns when the user is back. Cashfree's
+  /// callbacks are not listened to: a late one, which names no mandate when
+  /// it is a refusal, says nothing about this attempt.
+  Future<void> _approveInApp(
+    String subscriptionId,
+    String link,
+    UpiApp app,
+    Future<T> Function<T>(Future<T> work) unlessLeft,
+  ) async {
+    final Future<void> resumed = _platform.nextResume();
+    try {
+      await _open(unlessLeft(
+        _platform.openMandateLink(link: link, upiPackage: app.packageName),
+      ));
+    } on PaymentFailure {
+      // Never reached a UPI app, so there is nothing to ask about later.
+      _forget(subscriptionId);
+      rethrow;
+    }
+    await unlessLeft(resumed);
+  }
+
+  /// Opens the UPI app; what Android says of a failure becomes a
+  /// [PaymentFailure].
+  Future<void> _open(Future<void> opening) async {
+    try {
+      await opening;
+    } on PlatformException catch (error) {
+      throw error.code == 'upi_app_unavailable'
+          ? const PaymentFailure(PaymentError.upiAppUnavailable)
+          : PaymentFailure(PaymentError.declined, code: error.details as String?);
+    } on MissingPluginException {
+      throw const PaymentFailure(PaymentError.unsupported);
+    }
+  }
+
+  /// Cashfree: opens its SDK and returns when it calls back, or the user is
+  /// back. Throws when the callback says it was refused.
+  Future<void> _approveWithCashfree(
+    SubscriptionSession session,
+    UpiApp app,
+    Future<T> Function<T>(Future<T> work) unlessLeft,
+  ) async {
     // Listening before the UPI app opens, so no callback can be missed.
     final Future<CashfreeResult> callback = _platform.results
         .where((CashfreeResult r) =>
@@ -364,21 +513,12 @@ class CashfreePaymentGateway implements PaymentGateway {
         .first;
     final Future<void> resumed = _platform.nextResume();
 
-    onStage?.call(CheckoutStage.openingApp);
-    try {
-      await unlessLeft(_platform.start(
-        subscriptionId: session.subscriptionId,
-        sessionId: session.sessionId,
-        environment: session.environment,
-        upiPackage: app.packageName,
-      ));
-    } on PlatformException catch (error) {
-      throw error.code == 'upi_app_unavailable'
-          ? const PaymentFailure(PaymentError.upiAppUnavailable)
-          : PaymentFailure(PaymentError.declined, code: error.details as String?);
-    } on MissingPluginException {
-      throw const PaymentFailure(PaymentError.unsupported);
-    }
+    await _open(unlessLeft(_platform.start(
+      subscriptionId: session.subscriptionId,
+      sessionId: session.sessionId ?? '',
+      environment: session.environment,
+      upiPackage: app.packageName,
+    )));
 
     // Cashfree normally calls back when the user returns from the UPI app. If
     // it does not within the grace after the app comes back, confirm anyway,
@@ -394,12 +534,6 @@ class CashfreePaymentGateway implements PaymentGateway {
           ? const PaymentCanceled()
           : PaymentFailure(PaymentError.declined, code: result.code);
     }
-
-    onStage?.call(CheckoutStage.confirming);
-    final bool confirmed = await unlessLeft(
-      _awaitConfirmed(session.subscriptionId, holdLimit, holdInterval),
-    );
-    if (!confirmed) throw const PaymentFailure(PaymentError.pending);
   }
 
   @override
@@ -407,18 +541,52 @@ class CashfreePaymentGateway implements PaymentGateway {
     final String? id = _lastSubscriptionId;
     final int attempt = _attempt;
     if (id == null) return false;
-    final bool confirmed = await _awaitConfirmed(
+    final MandateState answer = await _awaitAnswer(
       id,
       backgroundLimit,
       backgroundInterval,
       stillWanted: () => attempt == _attempt,
     );
-    return confirmed && attempt == _attempt;
+    return answer == MandateState.confirmed && attempt == _attempt;
   }
 
-  /// Asks the server until it confirms the mandate or [limit] passes. A failed
-  /// or slow question counts as "not yet".
-  Future<bool> _awaitConfirmed(
+  @override
+  Future<PlanPeriod?> checkSavedAttempt({bool afterRefusal = false}) async {
+    if (_attempt != 0 && !afterRefusal) return null;
+    final String? id = _store?.pendingMandate;
+    if (id == null) return null;
+    if (!_isRecent(id)) {
+      _forget(id);
+      return null;
+    }
+    // Read before the answer, which clears both.
+    final PlanPeriod period =
+        PlanPeriod.fromCode(_store?.pendingMandatePeriod) ?? PlanPeriod.month;
+    _lastSubscriptionId = id;
+    _lastGateway = MandateGateway.of(id);
+    return await checkLastAttempt() ? period : null;
+  }
+
+  /// The server's ids end with the epoch milliseconds they were made at. It
+  /// stops asking about one after 48 hours too.
+  bool _isRecent(String id) {
+    final int? openedAt = int.tryParse(id.split('_').last);
+    return openedAt != null &&
+        _now().millisecondsSinceEpoch - openedAt <=
+            _savedAttemptLife.inMilliseconds;
+  }
+
+  /// Drops the saved attempt if it is still [id], and not a newer one.
+  void _forget(String id) {
+    final OnboardingStore? store = _store;
+    if (store != null && store.pendingMandate == id) {
+      unawaited(store.clearPendingMandate());
+    }
+  }
+
+  /// Asks the server until its answer about the mandate is final or [limit]
+  /// passes. A failed or slow question counts as "not yet".
+  Future<MandateState> _awaitAnswer(
     String id,
     Duration limit,
     Duration interval, {
@@ -428,18 +596,23 @@ class CashfreePaymentGateway implements PaymentGateway {
     while (stillWanted?.call() ?? true) {
       final Duration left = limit - clock.elapsed;
       if (left <= Duration.zero) break;
-      bool confirmed;
+      MandateState answer;
       try {
-        confirmed = await _backend.verifySubscription(id).timeout(left);
+        answer = await _backend.verifySubscription(id).timeout(left);
       } catch (_) {
-        confirmed = false;
+        answer = MandateState.pending;
       }
-      if (confirmed) return true;
+      if (answer != MandateState.pending) {
+        _forget(id);
+        return answer;
+      }
       if (clock.elapsed + interval >= limit) break;
       await Future<void>.delayed(interval);
     }
-    return false;
+    return MandateState.pending;
   }
 
   static const String _cancelledCode = 'action_cancelled';
+  static const String _mandateFailedCode = 'mandate_failed';
+  static const Duration _savedAttemptLife = Duration(hours: 48);
 }

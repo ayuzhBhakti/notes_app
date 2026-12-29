@@ -21,6 +21,8 @@ begin
   perform pg_temp.cfg('new_plan_users_since', '');
   perform pg_temp.cfg('new_plan_percent', '100');
   perform pg_temp.cfg('on_demand_test_phones', '');
+  perform pg_temp.cfg('price_test_phones', '');
+  perform pg_temp.cfg('price_test_amount', '');
 end $$;
 
 create function pg_temp.plan_for(p_user uuid, p_source text default null) returns jsonb language plpgsql as $$
@@ -257,6 +259,24 @@ begin
                            'on_demand_test_phones', 'on_demand_debits_url', 'debit_cron_secret')
                and is_public) then
     raise exception 'a private on-demand setting is public';
+  end if;
+
+  -- The test price (20261229181000): that phone only, on the new plan only.
+  perform pg_temp.base();
+  perform pg_temp.cfg('on_demand_test_phones', '9818599930, 9000000002');
+  perform pg_temp.cfg('price_test_phones', '9818599930');
+  perform pg_temp.cfg('price_test_amount', '2');
+  perform pg_temp.expect('test price, month', pg_temp.plan_for(test_user), pg_temp.plan('on_demand', 'month', 3, 2));
+  perform pg_temp.cfg('plan_period', 'week');
+  perform pg_temp.expect('test price, week', pg_temp.plan_for(test_user), pg_temp.plan('on_demand', 'week', 3, 2));
+  perform pg_temp.expect('another test phone', pg_temp.plan_for(old_user), pg_temp.plan('on_demand', 'week', 3, 499));
+  perform pg_temp.cfg('price_test_amount', 'free');
+  perform pg_temp.expect('bad test price', pg_temp.plan_for(test_user), pg_temp.plan('on_demand', 'week', 3, 499));
+  perform pg_temp.cfg('price_test_amount', '2');
+  perform pg_temp.cfg('on_demand_test_phones', '');
+  perform pg_temp.expect('test price on today''s plan', pg_temp.plan_for(test_user), pg_temp.plan('legacy', 'month', 3, 299));
+  if exists (select 1 from public.app_config where key in ('price_test_phones', 'price_test_amount') and is_public) then
+    raise exception 'a test price setting is public';
   end if;
 
   -- A mandate keeps a known cadence and period only.

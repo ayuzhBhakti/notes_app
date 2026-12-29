@@ -131,7 +131,8 @@ export function parseRetrySettings(map: Record<string, string | undefined>, peri
 
 export type FailureType = "insufficient_funds" | "bank_issue" | "other";
 
-const INSUFFICIENT_FUNDS = /insufficient\s+funds/i;
+/** Cashfree says "insufficient funds"; PhonePe INSUFFICIENT_BALANCE or INSUFFICIENT_FUNDS, or NPCI's Z9. */
+const INSUFFICIENT_FUNDS = /insufficient[\s_]+(funds|balance)|\bz9\b/i;
 /** The user's bank briefly unable to debit: may clear by itself. */
 const BANK_ISSUE = /cut-?off\s+is\s+in\s+process|cbs\s+offline/i;
 

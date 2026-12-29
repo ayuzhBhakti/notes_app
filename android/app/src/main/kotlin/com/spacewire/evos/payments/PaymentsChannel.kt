@@ -1,6 +1,7 @@
 package com.spacewire.evos.payments
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
@@ -27,6 +28,10 @@ import io.flutter.plugin.common.MethodChannel
  * returns without paying, and holding the call open until it did left the
  * paywall loading for a long time. The same flow as CashAlert's PaywallActivity.
  *
+ * `openMandateLink` opens a PhonePe mandate: the server's upi:// link, in the
+ * UPI app the user chose. No SDK and no result: when the user comes back, Dart
+ * asks the server (CashAlert's PhonePeMandateLauncher).
+ *
  * The channel name must match the one in payment_gateway.dart.
  */
 class PaymentsChannel private constructor(
@@ -38,6 +43,7 @@ class PaymentsChannel private constructor(
         when (call.method) {
             "upiApps" -> answerUpiApps(result)
             "startSubscription" -> startSubscription(call, result)
+            "openMandateLink" -> openMandateLink(call, result)
             else -> result.notImplemented()
         }
     }
@@ -127,6 +133,32 @@ class PaymentsChannel private constructor(
             service.doSubscriptionPayment(activity, payment)
             // Answer now: the outcome arrives separately on `cashfreeResult`.
             result.success(null)
+        } catch (e: Exception) {
+            result.error("failed", null, "launch_failed")
+        }
+    }
+
+    // Only a upi:// link, and only in an app the paywall offers, whatever the
+    // server sends. Answers as soon as the app is opened.
+    private fun openMandateLink(call: MethodCall, result: MethodChannel.Result) {
+        val link = call.argument<String>("link")?.let(Uri::parse)
+        val upiPackage = call.argument<String>("upiPackage")
+        if (link == null || upiPackage == null || !link.scheme.equals("upi", ignoreCase = true)) {
+            result.error("failed", null, "bad_arguments")
+            return
+        }
+        if (UPI_APPS.none { (packageName, _) -> packageName == upiPackage } || !canTakeUpiIntent(upiPackage)) {
+            result.error("upi_app_unavailable", null, null)
+            return
+        }
+        try {
+            // The scheme in lower case: Android matches it exactly.
+            activity.startActivity(
+                Intent(Intent.ACTION_VIEW, link.normalizeScheme()).setPackage(upiPackage),
+            )
+            result.success(null)
+        } catch (e: ActivityNotFoundException) {
+            result.error("upi_app_unavailable", null, null)
         } catch (e: Exception) {
             result.error("failed", null, "launch_failed")
         }
