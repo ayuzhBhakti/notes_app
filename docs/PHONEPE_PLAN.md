@@ -3,7 +3,8 @@
 Status, 2026-12-29 evening: **live for one test phone only (8923210879), off for everyone else**
 (`phonepe_percent` = `0`, `new_scheme_users_since` blank). Migrations, the five new functions (v1) and
 the new `on-demand-debits` (v3) are deployed; keys, webhook login, job addresses and
-`phonepe_environment` = `production` are set; `gateway_checkout_enabled` = `true`. The app release is
+`phonepe_environment` = `production` are set; `gateway_checkout_enabled` was `true` for the ₹1 test and is
+`false` again for the 1.0.11 release (existing PhonePe mandates are still debited). The app release is
 not done: 1.0.11 is only on the test phone. **First real ₹1 paid 2026-12-29 15:53 UTC**: webhook,
 access and the next debit's notice worked; the ₹2 debit is due 2026-12-30 about 16:04 UTC. PhonePe names
 the merchant account `BHAKTILOKAPPONLINE` (section 9). Every further deploy, migration and `app_config`

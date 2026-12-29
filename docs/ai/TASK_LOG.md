@@ -15,6 +15,42 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-29 — 1.0.11 (12) on Play at 10 %
+
+**Request:** "commit all the changes i have uploaded the appbundle to playstore with 10% rollout".
+**Changes:** docs only; everything since `f082fe7` committed.
+**Verified:** by the owner's word; Play itself was not checked.
+**Docs:** AGENT_CONTEXT, TASK_LOG, store/play/README.
+**Follow-ups:** compare trials on 1.0.11 with 1.0.10 after a day, then widen the rollout; keep `gateway_checkout_enabled` `false` until the PhonePe follow-ups are done.
+
+## 2026-12-29 — PhonePe app switch off for the 1.0.11 release
+
+**Request:** "yes turn the phonepe switch off now".
+**Changes:** live row `gateway_checkout_enabled` `true` → `false`. Nothing else. The bundle was rebuilt on request: byte-identical, no app code had changed.
+**Why:** 1.0.11 then pays as 1.0.10; the `create-subscription` path has had no real Cashfree payment.
+**Verified:** the row reads `false`; other settings unchanged; both ₹2 test debits still waiting; the debit job answers 200; trials go on.
+**Docs:** AGENT_CONTEXT, PHONEPE_PLAN, TASK_LOG.
+**Follow-ups:** to turn on again: the Back-message and ad-tracking fixes in the app, one real Cashfree payment through `create-subscription`.
+
+## 2026-12-29 — QA of the 1.0.11 (12) Play bundle
+
+**Request:** "before to upload this on playstore … do a full QA review"; stopped by the owner once it reached flows that had not changed.
+**Changes:** none in code or settings.
+**Verified:** the exact bundle (sha256 `43633db5…`): valid for bundletool, signed with the upload key, permissions and manifest equal to 1.0.10 but for the version, target SDK 36, 16 KB aligned, about 14 MB to download. Installed from the bundle (re-signed with the debug key): update from 1.0.10 keeps a subscriber signed in, also offline; fresh install, language, review number (no SMS), a plan and its 3D view work; no crash. A separate read-only review of the app diff: no blocker; with `gateway_checkout_enabled` = `false`, 1.0.11 pays as 1.0.10.
+**To fix or decide before the switch is on for everyone:** Back out of PhonePe shows "still confirming" instead of a cancel; creating a mandate may take over the app's 10 s on a slow server; a real Cashfree payment through `create-subscription` was never made; a PhonePe trial confirmed over a minute after Android closed the app may never be reported to the ad platforms. Never turn the switch off once PhonePe mandates exist for real users (`phonepe_percent` = `0` instead).
+**Found:** Play lists the developer as "Bhaktilok Apps"; `website/` names Spacewire.
+**Not verified:** any payment, cost, PDF, history, settings and log-out in this bundle.
+**Docs:** TASK_LOG.
+**Follow-ups:** the owner's decision on the switch; the USB test phone holds a debug-signed 1.0.11 and needs an uninstall before a Play or upload-key build.
+
+## 2026-12-29 — Website prices corrected, Play bundle 1.0.11 (12) built
+
+**Request:** "yes correct the website pages and build the 1.0.11 file".
+**Changes:** `website/`: ₹3 → ₹1 and ₹299 → ₹499 (index, terms, refund, cancellation, shipping), a line for people who approved an earlier price, PhonePe beside Cashfree (terms, refund, privacy), sign-in without a code (index, privacy). `store/play/`: trial ₹1 in both descriptions, new release notes (general wording, no mention of payments, on the owner's request), README version. `pubspec.yaml` 1.0.11+12. No CSS or JS changed, so `?v=` stays.
+**Verified:** `flutter analyze` clean, 519 tests pass; bundle signed with the upload key, version 1.0.11 (12), no PhonePe secret inside; every page's HTML is well formed; no old price left. **Not verified:** the pages in a browser, the bundle itself on a phone (the APK of the same code was), a Cashfree payment through `create-subscription`.
+**Docs:** AGENT_CONTEXT, TASK_LOG, store/play/README.
+**Follow-ups:** the owner uploads `website/` and the bundle (Internal testing first); see AGENT_CONTEXT for the switch before the public release. The live privacy policy names OpenRouter until the upload.
+
 ## 2026-12-29 — First real PhonePe payment checked
 
 **Request:** "i paid the 1 rupee, check it now"; then "update the docs".
