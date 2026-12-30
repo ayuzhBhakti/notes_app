@@ -24,6 +24,8 @@ On 2026-10-01, the first launch after a fresh install, with the phone's lock scr
 
 ## Sign-in, paywall and home screen (changed 2026-12-14)
 
+- **A failed ₹499 charge cuts off the paid ₹1 day (found 2026-12-30).** Fixed the same night: `cashfree-webhook` v12 is live and the 299 users locked out were restored.
+
 The 2026-12-14 backend was pushed and deployed on 2026-12-14: both migrations, `phone-login` v1 (v2 the same day), `house-generate` v1, `create-cashfree-subscription` v4, `verify-cashfree-subscription` v3. The login is switched on for everyone. The app with this code has not been released; it passed the review-account flow on the test phone against the live backend (sign-in, plan, cost, restart, log out). No real SMS to an ordinary number has been seen yet. No real AI call has been made (no key set); since 2026-12-15 it goes through OpenRouter (`house-generate` v6, deployed).
 
 | Item | Detail |

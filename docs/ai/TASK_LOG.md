@@ -15,6 +15,17 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-30 — A failed ₹499 charge no longer cuts off the paid day (LIVE)
+
+**Request:** "yes build and test the access fix now", then "yes deploy it and restore access for the locked-out users but make sure nothing else will change in production".
+**Problem:** Cashfree often reports a failed ₹499 charge minutes after the ₹1 trial; `recordSubscriptionPayment` then set the profile to `expired` at once, so users lost the day they had paid for. Live at 22:39 IST: 301 users cut off with paid time left; 351 users hit it that day, 135 to 292 a day from 24 to 29 Dec.
+**Changes:** `supabase/functions/_shared/subscription.ts`: on a PERIODIC mandate a failed monthly charge now sets `expired` only when `subscription_ends_at` is null or has passed (one filtered update). On-demand mandates, all PhonePe ones included, are unchanged. Five tests added to `subscription.test.ts`.
+**Verified:** two of the new tests failed before the fix; 411 Deno tests pass; `deno check` clean on `cashfree-webhook`, `on-demand-debits`, `verify-cashfree-subscription`; the live Data API parses the filter (read only); independent code review: no blocking finding. The live `cashfree-webhook` equals the committed code apart from an unused option and unused helpers in two shared files, so a deploy changes only this.
+**Deployed 2026-12-30 22:41 IST:** `cashfree-webhook` v12 only. Function versions, `app_config`, SQL functions, cron jobs and policies compared before and after: nothing else changed. **Restored:** 299 profiles `expired` → `trial` (only the status; paid time left, last successful payment a trial, a failed monthly charge on the same PERIODIC mandate); none with paid time left stayed locked.
+**Verified live:** by 22:50 IST the new version had recorded Cashfree trials, a paid ₹499 and 2 failed ₹499 charges; both failed ones were on users whose paid time was over, and they were expired, as they should be. A failed charge inside the paid time had not arrived yet.
+**Docs updated:** AGENT_CONTEXT, 07-known-issues, 09-deep-link-onboarding, TASK_LOG.
+**Follow-ups:** expect more `Subscription Cancelled` events, and profiles left at `trial`/`active` past their date: reports must check `subscription_ends_at`, not the status alone.
+
 ## 2026-12-30 — First PhonePe autopay debit seen; cancellation figures corrected
 
 **Request:** "phonepe subscription payment successfull on test number you can check".

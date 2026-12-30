@@ -38,6 +38,8 @@ export interface RecordPaymentInput {
   /**
    * False for a failed debit on a mandate that is not the one on the profile: the row is kept,
    * but the user may be paying on another mandate and must not be set to expired.
+   * Otherwise a failed debit expires the profile, but never before the time already paid for on a
+   * PERIODIC mandate has run out.
    */
   expireProfileOnFailure?: boolean;
   /**
@@ -323,12 +325,22 @@ export async function recordSubscriptionPayment(
       })
       .eq("id", input.userId);
   } else if (input.planType === "monthly" && input.expireProfileOnFailure !== false) {
-    await client
+    const expire = client
       .from("profiles")
       .update({
         subscription_status: "expired",
       })
       .eq("id", input.userId);
+    // Cashfree tries (and fails) a PERIODIC mandate's next charge while the time already paid for is
+    // still running, often minutes after the trial. The user keeps that time; the date ends it. One
+    // statement, so a payment recorded meanwhile is not overwritten. An on-demand debit comes after
+    // the paid period: what is left then is only the ACCESS_GRACE_MS buffer, and it ends here.
+    if (mandate === null) {
+      const now = new Date().toISOString();
+      await expire.or(`subscription_ends_at.is.null,subscription_ends_at.lte."${now}"`);
+    } else {
+      await expire;
+    }
   }
 
   return { inserted: true, planEndsAt: planEndsAtValue };

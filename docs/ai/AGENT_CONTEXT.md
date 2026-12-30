@@ -23,7 +23,7 @@ Every step reports to Mixpanel and the Facebook SDK, on Android only. Every even
 flutter pub get
 flutter analyze            # must report no issues
 flutter test               # 519 tests, all must pass
-/opt/homebrew/bin/deno test --allow-net --allow-env supabase/functions/_shared/   # 406 Deno tests
+/opt/homebrew/bin/deno test --allow-net --allow-env supabase/functions/_shared/   # 411 Deno tests
 flutter build apk --debug  # verified working 2026-10-22
 flutter build apk          # release, signed with the upload key, verified 2026-10-21
 flutter build appbundle    # for Play; writes a signed .aab but exits with an error until cmdline-tools are installed
@@ -154,6 +154,7 @@ Explicit types on everything, `const` where possible, relative imports in `lib/`
 
 ## Current state
 
+- **2026-12-30, night: access fix LIVE (`cashfree-webhook` v12):** a failed ₹499 charge on a PERIODIC mandate no longer ends time already paid for (`recordSubscriptionPayment`). The 299 users locked out at the time were restored. Read `subscription_ends_at`, never the status alone.
 - **2026-12-30, 22:30 IST: the first PhonePe autopay debit (₹2, test phone) was taken, recorded and extended access.** **Never compare the gateways by cancellations:** PhonePe reports every cancel in seconds (69 of 89 payers that day), Cashfree sends none for these mandates and its `expired` users are failed ₹499 attempts. Compare the share of ₹1 payers who later pay ₹499: 6 % on Cashfree (trials of 20–28 Dec). See TASK_LOG.
 - **2026-12-30, 17:51 IST: PhonePe raised to 50 % of new accounts: live `phonepe_percent` = `50`** (owner's decision, before any PhonePe autopay debit had been seen). Nobody paid through PhonePe from 10:28 to 13:37 IST that day (cause not found; it recovered by itself): if that happens again, tell the owner and suggest `0`. Overrides the "10" values below.
 - **2026-12-30, 10:01 IST: PhonePe is ON for 10 % of NEW accounts on app 1.0.11** (owner's go-ahead, given before the ₹2 PhonePe debit and a cancel had been seen). Live: `gateway_checkout_enabled` = `true` (since 10:00 IST; every 1.0.11 checkout, Cashfree ones too, now goes through `create-subscription`), `phonepe_percent` = `10`, `new_scheme_users_since` = `2026-12-30T04:31:44Z`. These users pay the normal ₹1, then ₹499 a month; the weekly plan stays off. **To stop PhonePe set `phonepe_percent` to `0`; leave `gateway_checkout_enabled` on.** Do not go above 10 % before 1.0.12 fixes the Back message and the ad reporting. This overrides the "off" values in the bullets below.

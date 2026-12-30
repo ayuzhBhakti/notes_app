@@ -16,6 +16,7 @@ function fakeClient(
   mandates: Row[],
   lookupError: { code: string; message: string } | null = null,
   insertError: { code: string; message: string } | null = null,
+  paidUntil: string | null = null,
 ) {
   const inserted: Row[] = [];
   const updated: Row[] = [];
@@ -28,7 +29,19 @@ function fakeClient(
           return Promise.resolve({ error: insertError });
         },
         update(fields: Row) {
-          return { eq: () => (updated.push({ table, ...fields }), Promise.resolve({ error: null })) };
+          const write = () => (updated.push({ table, ...fields }), Promise.resolve({ error: null }));
+          return {
+            eq: () => ({
+              then: (...done: Parameters<Promise<unknown>["then"]>) => write().then(...done),
+              // The one filter used: no paid-until date, or one that has passed.
+              or: (filter: string) => {
+                const limit = filter.match(/^subscription_ends_at\.is\.null,subscription_ends_at\.lte\."(.+)"$/)?.[1];
+                if (!limit) throw new Error(`unexpected filter ${filter}`);
+                const matches = paidUntil === null || Date.parse(paidUntil) <= Date.parse(limit);
+                return matches ? write() : Promise.resolve({ error: null });
+              },
+            }),
+          };
         },
         select() {
           return {
@@ -131,12 +144,51 @@ Deno.test("any other lookup error throws before anything is written, so the call
   assertEquals(updated.length, 0);
 });
 
-Deno.test("a failed debit reads no mandate and expires the profile as before", async () => {
+Deno.test("a failed debit reads no mandate and expires a profile with no paid-until date", async () => {
   const { client, inserted, updated, lookups } = fakeClient([], { code: "57014", message: "would throw" });
   await recordSubscriptionPayment(client, { ...debit, status: "failed" });
   assertEquals(lookups(), 0);
   assertEquals(inserted[0].plan_ends_at, null);
   assertEquals(updated[0].subscription_status, "expired");
+});
+
+const HOUR_MS = 60 * 60 * 1000;
+const fromNow = (hours: number) => new Date(Date.now() + hours * HOUR_MS).toISOString();
+const failedMonth = { ...debit, paymentId: "cf-failed", status: "failed" as const };
+
+Deno.test("a failed PERIODIC debit inside the paid day is logged and does not end the access", async () => {
+  const { client, inserted, updated } = fakeClient([], null, null, fromNow(23));
+  const result = await recordSubscriptionPayment(client, { ...failedMonth, mandate: null });
+  assertEquals(result.inserted, true);
+  assertEquals(inserted[0].status, "failed");
+  assertEquals(updated, []);
+});
+
+Deno.test("a failed PERIODIC renewal tried before the paid month ends does not end the access", async () => {
+  const { client, updated } = fakeClient([], null, null, fromNow(5));
+  await recordSubscriptionPayment(client, failedMonth);
+  assertEquals(updated, []);
+});
+
+Deno.test("a failed PERIODIC debit after the paid time has ended expires the profile", async () => {
+  const { client, updated } = fakeClient([], null, null, fromNow(-0.1));
+  await recordSubscriptionPayment(client, { ...failedMonth, mandate: null });
+  assertEquals(updated, [{ table: "profiles", subscription_status: "expired" }]);
+});
+
+Deno.test("a failed debit on a mandate that is not the profile's changes no profile", async () => {
+  const { client, updated } = fakeClient([], null, null, fromNow(-1));
+  await recordSubscriptionPayment(client, { ...failedMonth, mandate: null, expireProfileOnFailure: false });
+  assertEquals(updated, []);
+});
+
+Deno.test("a failed on-demand debit still ends the access at once: the time left is only the buffer", async () => {
+  const { client, updated } = fakeClient([], null, null, fromNow(5));
+  await recordSubscriptionPayment(client, {
+    ...failedMonth,
+    mandate: { cashfree_subscription_id: MANDATE, cadence: "regular", period: "month", amount: 499 },
+  });
+  assertEquals(updated, [{ table: "profiles", subscription_status: "expired" }]);
 });
 
 Deno.test("a payment already recorded (23505) is not recorded twice and changes no profile", async () => {
