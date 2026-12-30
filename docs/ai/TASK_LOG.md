@@ -15,12 +15,21 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-30 — First PhonePe autopay debit seen; cancellation figures corrected
+
+**Request:** "phonepe subscription payment successfull on test number you can check".
+**Changes:** docs only; everything was read, nothing live was changed.
+**Verified (22:30 IST):** the ₹2 debit on 8923210879 (`pp_36822f3616a7_1798559607283_d1`) is `COMPLETED` at PhonePe, money debited 22:14:51 IST (due 21:34; PhonePe took about 45 minutes), webhook processed, `mandate_debits` id 2 `paid`, access extended to 2027-01-07 03:29 IST, mandate still active and the next ₹2 notice sent (due 2026-12-31 about 22:21 IST).
+**Cancellations (corrected the same night after the owner questioned them):** PhonePe reports each cancel within seconds: 69 of the 89 who paid ₹1 on 2026-12-30 had cancelled by 22:33 IST. **Cashfree sends us no cancel for these mandates; do not compare the two.** Its `expired` users are failed ₹499 attempts (149 of 149, reason not stored), not a cancellation rate, so the "30 %", "50 %" and "118 of 234" figures for Cashfree given that day are not cancellation rates. The fair measure is who pays the ₹499: of 2,664 Cashfree trials of 20–28 Dec, 159 paid (6 %), 1,421 failed within 6 h (53 %), 432 failed later (16 %), 652 had no charge recorded (24 %). The latest five PhonePe cancels were confirmed as `REVOKED` at PhonePe. Of the first 30 paid, 12 cancelled before our debit notice and 9 within about 5 minutes after it (`NOTICE_DELAY_MS` is 5 minutes). Whether PhonePe users cancel more than Cashfree users is not known.
+**Docs updated:** AGENT_CONTEXT, PHONEPE_PLAN, TASK_LOG.
+**Follow-ups:** compare the share of ₹1 payers who pay ₹499 on each gateway (Cashfree: 6 %) once the PhonePe debits of 2026-12-31 and 2027-01-01 are in, before changing `phonepe_percent`; test a cancel on 8923210879; first ₹499 PhonePe debits 2026-12-31 from about 13:48 IST.
+
 ## 2026-12-30 — PhonePe raised to 50 % of new accounts
 
 **Request:** "so now we can increase the phonepe rollout 10% to 50%", then, after the advice to wait, "set it 50%."
 **Changes:** one live row, no deploy: `phonepe_percent` `10` → `50` (17:51 IST).
 **Why:** the owner's decision, against the agent's advice to wait for the first debits (no PhonePe autopay debit had been seen yet), for more cancellation data and for 1.0.12.
-**State just before (17:49 IST, new accounts since 10:01):** PhonePe 23 of 64 paid (36 %), Cashfree 234 of 564 (41 %); since 15:15 both 44 %. **Nobody paid through PhonePe from 10:28 to 13:37 IST (0 of about 20 users); cause not found**, it recovered with no change on our side. PhonePe's own answer for those orders is `TXN_NOT_COMPLETED` / `INTENT_EXPIRED`, nearly all in the PhonePe app. Autopay cancelled after paying: PhonePe 16 of 23, Cashfree 118 of 234. All webhooks processed.
+**State just before (17:49 IST, new accounts since 10:01):** PhonePe 23 of 64 paid (36 %), Cashfree 234 of 564 (41 %); since 15:15 both 44 %. **Nobody paid through PhonePe from 10:28 to 13:37 IST (0 of about 20 users); cause not found**, it recovered with no change on our side. PhonePe's own answer for those orders is `TXN_NOT_COMPLETED` / `INTENT_EXPIRED`, nearly all in the PhonePe app. Autopay cancelled after paying: PhonePe 16 of 23, Cashfree 118 of 234. (The Cashfree figure is failed ₹499 attempts, not cancellations: see the entry above.) All webhooks processed.
 **Also seen:** the ₹2 Cashfree weekly test debit (`mandate_debits` id 1) was taken 2026-12-30 about 13:02 IST, recorded, and access extended to 2027-01-06.
 **Verified:** the row read back as `50`; the other switches unchanged (weekly plan off, ₹1 / ₹499).
 **Docs updated:** AGENT_CONTEXT, PHONEPE_PLAN, 09-deep-link-onboarding, TASK_LOG.

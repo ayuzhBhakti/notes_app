@@ -8,7 +8,7 @@ addresses and `phonepe_environment` = `production` are set. First real ₹1 paid
 webhook, access and the next debit's notice worked; its ₹2 debit is due 2026-12-30 about 16:04 UTC. First
 78 minutes at 10 %: 7 users, 3 paid ₹1, 2 of those cancelled the autopay about a minute later (known here
 within seconds, access kept to its end), 4 never approved (closed after about 15 minutes, no money taken).
-No debit has been seen yet. PhonePe names the merchant account `BHAKTILOKAPPONLINE`
+The first debit (₹2, test phone) was taken 2026-12-30 22:14 IST and recorded; no ₹499 debit has been seen yet. PhonePe names the merchant account `BHAKTILOKAPPONLINE`
 (section 9). Every further deploy, migration and `app_config` change needs the owner's go-ahead
 (AGENT_CONTEXT rule 17b).
 
