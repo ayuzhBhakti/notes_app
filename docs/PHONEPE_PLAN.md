@@ -1,14 +1,16 @@
 # PhonePe as a second payment gateway
 
-Status, 2026-12-29 evening: **live for one test phone only (8923210879), off for everyone else**
-(`phonepe_percent` = `0`, `new_scheme_users_since` blank). Migrations, the five new functions (v1) and
-the new `on-demand-debits` (v3) are deployed; keys, webhook login, job addresses and
-`phonepe_environment` = `production` are set; `gateway_checkout_enabled` was `true` for the ₹1 test and is
-`false` again for the 1.0.11 release (existing PhonePe mandates are still debited). The app release is
-not done: 1.0.11 is only on the test phone. **First real ₹1 paid 2026-12-29 15:53 UTC**: webhook,
-access and the next debit's notice worked; the ₹2 debit is due 2026-12-30 about 16:04 UTC. PhonePe names
-the merchant account `BHAKTILOKAPPONLINE` (section 9). Every further deploy, migration and `app_config`
-change needs the owner's go-ahead (AGENT_CONTEXT rule 17b).
+Status, 2026-12-30: **on for 10 % of new accounts on app 1.0.11**, which is at 100 % on Play.
+`gateway_checkout_enabled` = `true` since 10:00 IST, `phonepe_percent` = `10` and
+`new_scheme_users_since` = `2026-12-30T04:31:44Z` since 10:01 IST; test phone 8923210879 always gets PhonePe.
+Migrations, the five new functions (v1) and `on-demand-debits` (v3) are deployed; keys, webhook login, job
+addresses and `phonepe_environment` = `production` are set. First real ₹1 paid 2026-12-29 15:53 UTC:
+webhook, access and the next debit's notice worked; its ₹2 debit is due 2026-12-30 about 16:04 UTC. First
+78 minutes at 10 %: 7 users, 3 paid ₹1, 2 of those cancelled the autopay about a minute later (known here
+within seconds, access kept to its end), 4 never approved (closed after about 15 minutes, no money taken).
+No debit has been seen yet. PhonePe names the merchant account `BHAKTILOKAPPONLINE`
+(section 9). Every further deploy, migration and `app_config` change needs the owner's go-ahead
+(AGENT_CONTEXT rule 17b).
 
 PhonePe (UPI AutoPay) sits next to Cashfree. The paywall, prices, trial and access stay the same.
 The backend decides which gateway a new checkout uses.
@@ -140,7 +142,7 @@ Each step needs the owner's go-ahead.
 | 6 | Release 1.0.11 on Play as a staged rollout | Owner | none, switch off |
 | 7 | Keys and webhook. The two job addresses, then `phonepe_environment` = `production`; never before step 4 (the old debit job would send PhonePe mandates to Cashfree). **Done 2026-12-29** | Agent | none |
 | 8 | **Set 2026-12-29 for 8923210879 (also in `on_demand_test_phones`, so it pays ₹2, not ₹499); ₹1 paid the same day; the ₹2 debit and the cancel are still to check.** Owner's phone in `phonepe_test_phones`, then `gateway_checkout_enabled` = `true`; real-money test (section 6) | Both | app 1.0.11 users go through the new function, still on Cashfree |
-| 9 | `new_scheme_users_since` = now, `phonepe_percent` 5 for two days, then 20, then 50 | Agent | new accounts only |
+| 9 | **On since 2026-12-30 10:01 IST at 10 (owner's choice; the cut-off is `2026-12-30T04:31:44Z`), before step 8's debit and cancel were seen.** `new_scheme_users_since` = now, `phonepe_percent` 5 for two days, then 20, then 50 | Agent | new accounts only |
 
 Before step 9, name PhonePe beside Cashfree in `website/` (terms, refund, cancellation, privacy) and
 check Play's Data safety form again.
@@ -177,7 +179,7 @@ one were compared request by request on Cashfree.
 **Seen from the real PhonePe (2026-12-29):** the login; a mandate set up and paid (₹1); its
 `setup.order.completed` webhook, worked on in about 2 s; a notice (`NOTIFIED`); and an attempt left with
 Back, which took no money and was closed by a `setup.order.failed` webhook about 14 minutes later, with the
-paid access untouched. **Not seen yet: a debit, a decline, a cancel.** On the owner's phone:
+paid access untouched. A cancel by two real users on 2026-12-30 was recorded within seconds. **Not seen yet: a debit, a bank decline.** On the owner's phone:
 
 1. Pay ₹1 and return: access within seconds.
 2. Pay ₹1 but close the app while in the UPI app: access on the next start.

@@ -15,6 +15,32 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-30 — PhonePe on for 10 % of new accounts
+
+**Request:** "now rollout the phonepe at 10%", then "do it now phonepe at 10%".
+**Changes:** live rows only, no deploy: `gateway_checkout_enabled` `false` → `true` (10:00 IST), `phonepe_percent` `0` → `10` and `new_scheme_users_since` blank → `2026-12-30T04:31:44Z` (10:01 IST).
+**Why:** the owner's decision, after being told that the ₹2 PhonePe debit, a cancel and a real Cashfree payment through `create-subscription` had not been seen, and that nobody had confirmed no other app uses the PhonePe merchant account.
+**Verified before:** 406 Deno tests pass; keys, webhook login, job addresses and `phonepe_environment` set; the sync and webhook-retry jobs active; other rows unchanged (weekly plan off, ₹1 / ₹499).
+**Verified after (11:18 IST):** 103 Cashfree checkouts opened through `create-subscription`, 27 with a live trial; of users who started checkout on 1.0.11 in the 10:00 hour, 31 of 67 paid (46 %; about 43 % earlier that day) and one saw a server error. PhonePe: 7 users, 3 paid, 2 of them cancelled the autopay within about a minute, 4 never approved; all webhooks processed on the first try.
+**Docs updated:** AGENT_CONTEXT, PHONEPE_PLAN, 09-deep-link-onboarding, TASK_LOG.
+**Follow-ups:** watch both gateways' paid share; the ₹2 PhonePe debit 2026-12-30 about 21:34 IST; the first ₹499 PhonePe debits from 2026-12-31; 1.0.12 before going above 10 %. To stop: `phonepe_percent` = `0`.
+
+## 2026-12-30 — 1.0.11 rollout raised to 100 %
+
+**Request:** "i have increased the rollout to 100% now".
+**Changes:** docs only; the owner changed the rollout in Play Console at about 09:55 IST.
+**Verified:** the 100 % is by the owner's word; Play Console's crash figures were not seen by the agent. Mixpanel at 09:54 IST, today so far, 1.0.11 against 1.0.10: paywall 497 / 756, checkout started 159 / 219, paid 68 (13.7 %) / 95 (12.6 %), checkout failed 32 / 33 (20 % / 15 % of those started, nearly all `pending`). Live rows read at the same time: `gateway_checkout_enabled` `false`, `phonepe_percent` `0`, `new_plan_percent` `0`, trial `1`, recurring `499`.
+**Docs updated:** AGENT_CONTEXT, TASK_LOG, store/play/README.
+**Follow-ups:** watch the checkout failure rate on 1.0.11; the two ₹2 test debits the same day (Cashfree about 12:52 IST, PhonePe about 21:34 IST); the Play Data safety form.
+
+## 2026-12-29 — 1.0.11 rollout raised to 50 %
+
+**Request:** "i have updated the google play rollout 10% to 50% now".
+**Changes:** docs only; the owner changed the rollout in Play Console.
+**Verified:** the 50 % is by the owner's word. Live rows read at 23:28 IST: `gateway_checkout_enabled` `false`, `phonepe_percent` `0`, `new_plan_percent` `0`, trial `1`, recurring `499`. Mixpanel, two hours after release: 33 users on 1.0.11, 18 saw the paywall, 5 started checkout, 2 paid (one is our PhonePe test, one a Cashfree payment); 1.0.10 the same day: 5,371 / 1,400 / 465. No new kind of error on 1.0.11.
+**Docs updated:** AGENT_CONTEXT, TASK_LOG, store/play/README.
+**Follow-ups:** 2026-12-30 after 14:00 IST, compare again: 100 % if at least 300 users saw the paywall on 1.0.11, about 8 to 9 % of them paid, and Play Console shows no rise in crashes. The live Play page's Data safety section says no data is collected or shared; the owner must correct it (draft in store/play/README, PhonePe and Firebase still to be added).
+
 ## 2026-12-29 — 1.0.11 (12) on Play at 10 %
 
 **Request:** "commit all the changes i have uploaded the appbundle to playstore with 10% rollout".
