@@ -15,6 +15,16 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-30 — PhonePe raised to 100 % of new accounts
+
+**Request:** "now can we rollout phonepe at 100%?", then, after the advice to wait for 1 January, "but we need to switch the pg to phonepe in all case".
+**Changes:** one live row, no deploy: `phonepe_percent` `50` → `100` (23:12 IST).
+**Why:** the owner's decision, against the agent's advice (no ₹499 PhonePe debit seen yet; no fallback if PhonePe has another gap like 10:28–13:37 IST; no Cashfree group left to compare with; some PhonePe trials may not reach Meta/Google until 1.0.12).
+**Still on Cashfree:** app versions before 1.0.11 (41 users from 17:51 to 23:12 IST), accounts made before `new_scheme_users_since` (5 users), and every autopay already set up there.
+**Verified:** in the hour before, PhonePe 9 of 29 paid, Cashfree 14 of 29; webhooks all processed; no other `app_config` row changed. By 23:14 IST both new accounts that started checkout got PhonePe and one had paid (23:13).
+**Docs updated:** AGENT_CONTEXT, PHONEPE_PLAN, 09-deep-link-onboarding, TASK_LOG.
+**Follow-ups:** watch for a gap in PhonePe payments (to go back: `phonepe_percent` = `50` or `0`); first ₹499 debits 2026-12-31 from about 13:48 IST; compare the share of ₹1 payers who pay ₹499 with Cashfree's 6 %, using the accounts of 30 Dec 17:51–23:12 IST, when both had 50 %.
+
 ## 2026-12-30 — A failed ₹499 charge no longer cuts off the paid day (LIVE)
 
 **Request:** "yes build and test the access fix now", then "yes deploy it and restore access for the locked-out users but make sure nothing else will change in production".
