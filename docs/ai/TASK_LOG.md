@@ -15,6 +15,17 @@ One entry per completed task, newest first. Keep entries short: what changed, wh
 **Follow-ups:** anything left open, or "none".
 ```
 
+## 2026-12-30 — PhonePe raised to 50 % of new accounts
+
+**Request:** "so now we can increase the phonepe rollout 10% to 50%", then, after the advice to wait, "set it 50%."
+**Changes:** one live row, no deploy: `phonepe_percent` `10` → `50` (17:51 IST).
+**Why:** the owner's decision, against the agent's advice to wait for the first debits (no PhonePe autopay debit had been seen yet), for more cancellation data and for 1.0.12.
+**State just before (17:49 IST, new accounts since 10:01):** PhonePe 23 of 64 paid (36 %), Cashfree 234 of 564 (41 %); since 15:15 both 44 %. **Nobody paid through PhonePe from 10:28 to 13:37 IST (0 of about 20 users); cause not found**, it recovered with no change on our side. PhonePe's own answer for those orders is `TXN_NOT_COMPLETED` / `INTENT_EXPIRED`, nearly all in the PhonePe app. Autopay cancelled after paying: PhonePe 16 of 23, Cashfree 118 of 234. All webhooks processed.
+**Also seen:** the ₹2 Cashfree weekly test debit (`mandate_debits` id 1) was taken 2026-12-30 about 13:02 IST, recorded, and access extended to 2027-01-06.
+**Verified:** the row read back as `50`; the other switches unchanged (weekly plan off, ₹1 / ₹499).
+**Docs updated:** AGENT_CONTEXT, PHONEPE_PLAN, 09-deep-link-onboarding, TASK_LOG.
+**Follow-ups:** ₹2 PhonePe debit 2026-12-30 about 21:34 IST; first ₹499 PhonePe debits 2026-12-31 from about 10:39 IST; check nothing is taken from the 8 who cancelled after their notice was sent; watch the paid and cancelled shares; 1.0.12. To stop: `phonepe_percent` = `0`.
+
 ## 2026-12-30 — PhonePe on for 10 % of new accounts
 
 **Request:** "now rollout the phonepe at 10%", then "do it now phonepe at 10%".

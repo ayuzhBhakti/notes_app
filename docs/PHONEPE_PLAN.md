@@ -1,7 +1,7 @@
 # PhonePe as a second payment gateway
 
-Status, 2026-12-30: **on for 10 % of new accounts on app 1.0.11**, which is at 100 % on Play.
-`gateway_checkout_enabled` = `true` since 10:00 IST, `phonepe_percent` = `10` and
+Status, 2026-12-30: **on for 50 % of new accounts on app 1.0.11**, which is at 100 % on Play.
+`gateway_checkout_enabled` = `true` since 10:00 IST, `phonepe_percent` = `50` (since 17:51 IST; it was `10` from 10:01) and
 `new_scheme_users_since` = `2026-12-30T04:31:44Z` since 10:01 IST; test phone 8923210879 always gets PhonePe.
 Migrations, the five new functions (v1) and `on-demand-debits` (v3) are deployed; keys, webhook login, job
 addresses and `phonepe_environment` = `production` are set. First real ₹1 paid 2026-12-29 15:53 UTC:
@@ -142,7 +142,7 @@ Each step needs the owner's go-ahead.
 | 6 | Release 1.0.11 on Play as a staged rollout | Owner | none, switch off |
 | 7 | Keys and webhook. The two job addresses, then `phonepe_environment` = `production`; never before step 4 (the old debit job would send PhonePe mandates to Cashfree). **Done 2026-12-29** | Agent | none |
 | 8 | **Set 2026-12-29 for 8923210879 (also in `on_demand_test_phones`, so it pays ₹2, not ₹499); ₹1 paid the same day; the ₹2 debit and the cancel are still to check.** Owner's phone in `phonepe_test_phones`, then `gateway_checkout_enabled` = `true`; real-money test (section 6) | Both | app 1.0.11 users go through the new function, still on Cashfree |
-| 9 | **On since 2026-12-30 10:01 IST at 10 (owner's choice; the cut-off is `2026-12-30T04:31:44Z`), before step 8's debit and cancel were seen.** `new_scheme_users_since` = now, `phonepe_percent` 5 for two days, then 20, then 50 | Agent | new accounts only |
+| 9 | **On since 2026-12-30 10:01 IST at 10, raised to 50 at 17:51 IST the same day (owner's choice; the cut-off is `2026-12-30T04:31:44Z`), before step 8's debit and cancel were seen.** `new_scheme_users_since` = now, `phonepe_percent` 5 for two days, then 20, then 50 | Agent | new accounts only |
 
 Before step 9, name PhonePe beside Cashfree in `website/` (terms, refund, cancellation, privacy) and
 check Play's Data safety form again.
